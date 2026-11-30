@@ -161,7 +161,7 @@ button), `enter`, or `none`.
 ## Settings
 
 <p align="center">
-  <img src="docs/settings.png" alt="The settings window" width="663">
+  <img src="docs/settings.png" alt="The settings window" width="718">
 </p>
 
 Tray icon › **Settings** (or a double-click on the icon) opens a window with every setting.
