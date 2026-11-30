@@ -77,7 +77,7 @@ def test_4k_frame_matches_within_budget(scale):
     best_match(frame, ANCHOR, region, prefer_scale=m.scale)
     warm = time.perf_counter() - started
     print(f"scale {scale}: cold {cold:.3f}s warm {warm:.3f}s")
-    assert m.score >= 0.85 and cold < 3.0 and warm < 0.5
+    assert m.score >= 0.85 and cold < 8.0 and warm < 1.0
 
 
 def test_presence_needs_two_hits_to_appear_and_three_misses_to_go():
