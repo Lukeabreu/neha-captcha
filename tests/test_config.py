@@ -2,7 +2,7 @@ import tomllib
 
 import pytest
 
-from neha_captcha.config import Config, load_config
+from neha_captcha.config import Config, load_config, render_config, save_config, validate_values
 
 
 def test_missing_file_is_written_with_defaults(tmp_path):
@@ -90,3 +90,55 @@ def test_update_settings_are_read(tmp_path):
     (tmp_path / "config.toml").write_text('update_check = false\ngithub_token = "abc"\n')
     cfg, warnings = load_config(tmp_path / "config.toml")
     assert cfg.update_check is False and cfg.github_token == "abc" and warnings == []
+
+
+TRICKY = Config(
+    interval_ms=250,
+    capture="window",
+    window_title='Game "beta" — ação',
+    search="full",
+    profiles=("daeva", "other one"),
+    relay="type",
+    submit="enter",
+    typing="unicode",
+    key_delay_ms=0,
+    paste_settle_ms=400,
+    hotkey="ctrl+shift+f9",
+    sound_file="C:\\Users\\me\\sounds\\beep \"1\".wav",
+    sound_repeat_s=0,
+    update_check=False,
+    update_repo="someone/thing",
+    github_token="github_pat_abc\x7f",
+    debug=True,
+)
+
+
+def test_saved_config_reads_back_identically(tmp_path):
+    path = tmp_path / "config.toml"
+    save_config(path, TRICKY)
+    cfg, warnings = load_config(path)
+    assert cfg == TRICKY and warnings == []
+
+
+def test_rendered_config_keeps_the_explanations():
+    text = render_config(Config())
+    assert text.count("\n# ") >= 15 and 'relay = "paste"' in text and "debug = false" in text
+
+
+def test_save_replaces_the_file_and_leaves_no_temporary_file(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text("relay = = broken")
+    save_config(path, Config(relay="focus"))
+    assert load_config(path)[0].relay == "focus"
+    assert [p.name for p in tmp_path.iterdir()] == ["config.toml"]
+
+
+def test_validate_values_accepts_a_complete_set():
+    raw = {"interval_ms": 300, "relay": "type", "profiles": ["daeva"], "debug": True}
+    cfg, problems = validate_values(raw)
+    assert problems == [] and (cfg.interval_ms, cfg.relay, cfg.profiles, cfg.debug) == (300, "type", ("daeva",), True)
+
+
+def test_validate_values_reports_every_problem():
+    cfg, problems = validate_values({"interval_ms": 1, "relay": "nope", "capture": "window"})
+    assert len(problems) == 3 and cfg.interval_ms == 500 and cfg.relay == "paste" and cfg.capture == "screen"

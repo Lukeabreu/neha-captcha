@@ -166,7 +166,7 @@ def test_version_is_the_same_everywhere():
     import neha_captcha
 
     project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
-    assert project["version"] == neha_captcha.__version__ == "0.2.0"
+    assert project["version"] == neha_captcha.__version__ == "0.3.0"
 
 
 def test_check_update_now_logs_a_newer_release(tmp_path):
@@ -199,3 +199,21 @@ def test_check_update_now_reports_failure_without_the_token(tmp_path):
     code = check_update_now(tmp_path, fetch=fetch)
     log = (tmp_path / "neha-captcha.log").read_text()
     assert code == 1 and "offline" in log and "sekret" not in log
+
+
+def test_pump_opens_settings_on_request():
+    actions = queue.Queue()
+    actions.put(("settings", None))
+    opened = []
+    pump = ActionPump(actions, FakeController(), logging.getLogger("t"), on_settings=lambda: opened.append(1))
+    assert pump.process() is True and opened == [1]
+
+
+def test_pump_uses_the_controller_it_currently_has():
+    actions = queue.Queue()
+    first, second = FakeController(), FakeController()
+    pump = ActionPump(actions, first, logging.getLogger("t"))
+    pump.controller = second
+    actions.put(("hotkey", None))
+    pump.process()
+    assert first.seen == [] and second.seen == [("hotkey",)]

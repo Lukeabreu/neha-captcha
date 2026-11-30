@@ -28,7 +28,6 @@ The person always solves the captcha. The tool only notifies and relays.
 
 - macOS or Linux support.
 - An installer, installing updates automatically, or code signing.
-- A settings window. Configuration is a text file.
 
 ## Anti-goals
 
@@ -254,6 +253,23 @@ an eyebrow, the picture, the answer field with a brand-coloured focus ring
 next to a SEND button, a hint line, the message line, and a footer with the
 running version. Corners are rounded on Windows 11. The exe and the tray use
 the same icon, drawn in code.
+
+### Settings window
+
+Tray › Settings (the tray icon's default action) opens a themed window with a
+control for every key of `config.toml`, grouped as Detection, Answer, Alert,
+Updates and Diagnostics. Save validates with the same rules as the file,
+names any rejected value and saves nothing until it is fixed; otherwise it
+rewrites `config.toml` (explanations included, hand-written comments are not
+kept) and applies the settings at once by rebuilding the panel, controller,
+watcher and hotkey. Tk, the tray icon and the threads keep running.
+
+### Capture diagnostics
+
+The watcher logs what it is capturing (how many areas, their sizes and
+origins) whenever that changes, a capture error once per streak, and the
+recovery. A monitor that is unplugged, powered off or switched to another
+input changes the desktop, and these lines are how that shows up in the log.
 
 ### Update check
 

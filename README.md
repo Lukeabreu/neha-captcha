@@ -30,6 +30,7 @@
 - [The panel](#the-panel)
 - [Trying it without the real dialog](#trying-it-without-the-real-dialog)
 - [Relay modes](#relay-modes)
+- [Settings](#settings)
 - [Configuration](#configuration)
 - [Profiles](#profiles)
 - [Updates](#updates)
@@ -117,7 +118,8 @@ input sent from a normal process to an elevated one, and the panel will say so.
 | Orange line | Why a relay did not happen |
 | Footer | Running version, and a link when a newer one exists |
 
-The tray icon has **Pause / Resume**, **Open config**, **Open log** and **Quit**.
+The tray icon has **Settings**, **Pause / Resume**, **Open config**, **Open log** and **Quit**.
+Double-clicking it opens Settings.
 
 ## Trying it without the real dialog
 
@@ -156,10 +158,23 @@ none: the panel then has a **GO TO WINDOW** button instead of a text field.
 After the answer is entered, `submit` decides what happens: `click` (the dialog's confirm
 button), `enter`, or `none`.
 
+## Settings
+
+<p align="center">
+  <img src="docs/settings.png" alt="The settings window" width="663">
+</p>
+
+Tray icon › **Settings** (or a double-click on the icon) opens a window with every setting.
+**Save** checks the values, writes `config.toml` and applies them at once: the panel, the
+watcher and the hotkey are rebuilt without restarting the app. A value that is not acceptable is
+named at the bottom of the window and nothing is saved until it is fixed.
+
 ## Configuration
 
-`config.toml`, next to the exe. Edit it and restart the app (tray › Quit, then run it again). A
-wrong value falls back to its default and is reported in the log; it never stops the app.
+The same settings live in `config.toml`, next to the exe. If you edit the file by hand, restart
+the app (tray › Quit, then run it again). A wrong value falls back to its default and is
+reported in the log; it never stops the app. Saving from the Settings window rewrites the file
+with its explanations, so hand-written comments in it are not kept.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -243,6 +258,16 @@ look like your dialog (different language, UI skin or rendering); make your own 
 from a screenshot of your screen and put the profile next to the exe. If the dialog sits near a
 screen edge, set `search = "full"`.
 
+**It stops detecting when the monitor is switched to another input, turned off or unplugged.**
+Windows treats many monitors (DisplayPort ones in particular) as unplugged when they switch
+input or power down, and replaces the desktop with a small stand-in. The log records this: look
+for `capturing ...` lines, which are written whenever the captured area changes, for example
+from `2560x1440 at 0,0` to `1024x768 at 0,0`. Things to try, one at a time:
+`capture = "window"` with `window_title`, which does not depend on the desktop's size; a monitor
+option that keeps the DisplayPort link alive while on another input (often called *DP hot-plug
+detection* or *deep sleep*); or an HDMI connection or a display emulator plug. With
+`debug = true`, `debug/<profile>.png` shows exactly what was captured.
+
 **It only works while the window is visible.** That is `capture = "screen"`. Set
 `capture = "window"` and `window_title` to part of the window's title to watch it while covered.
 A minimised window cannot be captured.
@@ -300,6 +325,7 @@ src/neha_captcha/
   controller.py   events and panel actions -> sound, panel, relay
   relay.py        the answer relay sequence
   panel.py        the Tk panel
+  settings.py     the settings window
   theme.py        colours and type
   update.py       release check
   keys.py         scan codes, hotkey parsing

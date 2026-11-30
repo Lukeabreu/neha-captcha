@@ -230,3 +230,59 @@ def test_screen_source_recreates_its_grabber_when_the_display_layout_changes():
     layout["value"] = (0, 0, 3840, 1080)
     source.grab()
     assert len(made) == 2 and made[0].closed
+
+
+def test_capture_error_is_logged_once_per_streak_and_recovery_is_noted(caplog):
+    caplog.set_level(logging.INFO)
+    grabs = [RuntimeError("no display"), RuntimeError("no display"), RuntimeError("no display")] + frames(None, None)
+    w = full_watcher(grabs, log=logging.getLogger("test"))
+    for _ in range(5):
+        w.tick()
+    assert caplog.text.count("capture failed: no display") == 1
+    assert caplog.text.count("capture is working again") == 1
+
+
+def test_a_different_capture_error_is_logged_again(caplog):
+    w = full_watcher([RuntimeError("no display"), RuntimeError("access denied")] + frames(None), log=logging.getLogger("test"))
+    w.tick()
+    w.tick()
+    assert "no display" in caplog.text and "access denied" in caplog.text
+
+
+def test_what_is_being_captured_is_logged_when_it_changes(caplog):
+    caplog.set_level(logging.INFO)
+    big = [Frame(empty_desktop(2560, 1440), 0, 0)]
+    small = [Frame(empty_desktop(1024, 768), 0, 0)]
+    w = full_watcher([big, big, small, small, [], [], big], log=logging.getLogger("test"))
+    for _ in range(7):
+        w.tick()
+    lines = [record.getMessage() for record in caplog.records if "capturing" in record.getMessage()]
+    assert lines == [
+        "capturing 1 area: 2560x1440 at 0,0",
+        "capturing 1 area: 1024x768 at 0,0",
+        "capturing nothing: no screen or window to capture",
+        "capturing 1 area: 2560x1440 at 0,0",
+    ]
+
+
+def test_two_monitors_are_both_described(caplog):
+    caplog.set_level(logging.INFO)
+    w = full_watcher([[Frame(empty_desktop(), 0, 0), Frame(empty_desktop(1280, 1024), -1280, 56)]], log=logging.getLogger("test"))
+    w.tick()
+    assert "capturing 2 areas: 1920x1080 at 0,0; 1280x1024 at -1280,56" in caplog.text
+
+
+def test_screen_source_can_be_closed_and_used_again():
+    made = []
+
+    def factory():
+        made.append(FakeMss())
+        return made[-1]
+
+    source = ScreenSource(factory=factory)
+    source.grab()
+    source.close()
+    assert made[0].closed
+    source.close()
+    source.grab()
+    assert len(made) == 2

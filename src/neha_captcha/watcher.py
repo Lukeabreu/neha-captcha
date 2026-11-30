@@ -75,14 +75,19 @@ class Watcher:
         self.log = log or logging.getLogger(__name__)
         self.sweep_per_tick = sweep_per_tick
         self._states = [_ProfileState(profile) for profile in profiles]
+        self._capture_problem: str | None = None
+        self._capturing: str | None = None
 
     def tick(self) -> list[Appeared | Updated | Missed | Gone]:
         try:
-            masked = [self._masked(frame) for frame in self.source.grab()]
+            grabbed = self.source.grab()
+            masked = [self._masked(frame) for frame in grabbed]
             frames = [(frame, cv2.cvtColor(frame.image, cv2.COLOR_BGR2GRAY)) for frame in masked]
         except Exception as error:
-            self.log.error("capture failed: %s", error)
+            self._note_capture_problem(str(error) or type(error).__name__)
             frames = []
+        else:
+            self._note_capture_working(grabbed)
 
         events: list[Appeared | Updated | Missed | Gone] = []
         for state in self._states:
@@ -99,6 +104,29 @@ class Watcher:
             elif state.presence.present:
                 events.append(Updated(detection) if detection is not None else Missed(state.profile.name))
         return events
+
+    def _note_capture_problem(self, problem: str) -> None:
+        # Once per streak: a locked workstation fails on every tick for hours.
+        if problem != self._capture_problem:
+            self.log.error("capture failed: %s", problem)
+        self._capture_problem = problem
+
+    def _note_capture_working(self, frames: list[Frame]) -> None:
+        if self._capture_problem is not None:
+            self.log.info("capture is working again")
+            self._capture_problem = None
+        # What is captured changes when a monitor is unplugged, switched to
+        # another input or resized, and that changes where a dialog can be found.
+        if frames:
+            areas = "; ".join(
+                f"{frame.image.shape[1]}x{frame.image.shape[0]} at {frame.left},{frame.top}" for frame in frames
+            )
+            capturing = f"capturing {len(frames)} area{'s' if len(frames) != 1 else ''}: {areas}"
+        else:
+            capturing = "capturing nothing: no screen or window to capture"
+        if capturing != self._capturing:
+            self.log.info(capturing)
+            self._capturing = capturing
 
     def _masked(self, frame: Frame) -> Frame:
         """Blacks out the masked screen area (the app's own panel, which shows a copy of the dialog)."""

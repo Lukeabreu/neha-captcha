@@ -17,6 +17,7 @@ HWND_TOPMOST = -1
 SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE, SWP_SHOWWINDOW = 0x0001, 0x0002, 0x0010, 0x0040
 PW_RENDERFULLCONTENT = 0x00000002
 DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND = 33, 2
+DWMWA_USE_IMMERSIVE_DARK_MODE = 20
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 TOKEN_QUERY = 0x0008
 TOKEN_ELEVATION = 20
@@ -208,6 +209,17 @@ def round_corners(hwnd: int) -> None:
         dwmapi.DwmSetWindowAttribute(
             hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ctypes.byref(preference), ctypes.sizeof(preference)
         )
+    except (OSError, AttributeError):
+        pass
+
+
+def dark_title_bar(hwnd: int) -> None:
+    """A dark title bar for a normal window, to match the dark content. Windows 10 2004 and later."""
+    try:
+        dwmapi = ctypes.WinDLL("dwmapi")
+        dwmapi.DwmSetWindowAttribute.argtypes = (wintypes.HWND, wintypes.DWORD, wintypes.LPCVOID, wintypes.DWORD)
+        enabled = ctypes.c_int(1)
+        dwmapi.DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ctypes.byref(enabled), ctypes.sizeof(enabled))
     except (OSError, AttributeError):
         pass
 

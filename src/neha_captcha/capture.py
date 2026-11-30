@@ -55,6 +55,11 @@ class ScreenSource:
             self._drop()
             raise
 
+    def close(self) -> None:
+        """Releases the grabber. Call on the thread that grabs; the next grab makes a new one."""
+        if self._mss is not None:
+            self._drop()
+
     def _drop(self) -> None:
         grabber, self._mss = self._mss, None
         try:

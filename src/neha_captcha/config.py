@@ -1,6 +1,10 @@
+import json
+import os
 import tomllib
 from dataclasses import dataclass, fields, replace
 from pathlib import Path
+
+from .keys import parse_hotkey
 
 
 @dataclass(frozen=True)
@@ -24,73 +28,80 @@ class Config:
     debug: bool = False
 
 
-DEFAULT_CONFIG_TOML = """\
-# How often the screen is checked, in milliseconds (50 or more).
-interval_ms = 500
-
-# What is captured: "screen" (every monitor, sees only what is visible) or
-# "window" (one window picked by window_title, also while it is covered).
-capture = "screen"
-window_title = ""
-
-# Where the dialog is looked for: "center" (middle 60% of each monitor) or "full".
-search = "center"
-
-# Profiles to watch. Empty means all of them.
-profiles = []
-
-# How the answer reaches the dialog: "paste" (clipboard + Ctrl+V), "type"
-# (key by key) or "focus" (nothing is sent; the window is brought to the
-# front and you type there).
-relay = "paste"
-
-# After the answer is entered: "click" (the confirm button), "enter" or "none".
-submit = "click"
-
-# Only for relay = "type": "scancode" (key positions of a US keyboard) or
-# "unicode" (the characters themselves, for other layouts and ordinary apps).
-typing = "scancode"
-
-# Pause between each click and key, in milliseconds.
-key_delay_ms = 30
-
-# Only for relay = "paste": how long the window gets to take the pasted text
-# before the clipboard is put back, in milliseconds. Raise it if the old
-# clipboard content gets pasted instead of the answer.
-paste_settle_ms = 100
-
-# Global hotkey that jumps to the panel (or to the window in "focus" mode).
-hotkey = "ctrl+alt+c"
-
-# Alert sound: a .wav path, or empty for the built-in one.
-sound_file = ""
-
-# Seconds between repeats of the alert while unanswered. 0 plays it once.
-sound_repeat_s = 10
-
-# Look for a newer release on GitHub (20 seconds after start, then every six
-# hours). Nothing is downloaded: the panel and the tray menu link to it.
-update_check = true
-update_repo = "Lukeabreu/neha-captcha"
-
-# Only for a private update_repo: a GitHub token that can read it (the
-# NEHA_CAPTCHA_GITHUB_TOKEN environment variable works too). Leave empty for a
-# public one: the check then reads github.com directly and does not use the
-# rate-limited GitHub API.
-github_token = ""
-
-# true logs the match score every check and saves the last frame to debug/.
-debug = false
-"""
-
-_CHOICES = {
+CHOICES = {
     "capture": ("screen", "window"),
     "search": ("center", "full"),
     "relay": ("paste", "type", "focus"),
     "submit": ("click", "enter", "none"),
     "typing": ("scancode", "unicode"),
 }
-_MINIMUMS = {"interval_ms": 50, "key_delay_ms": 0, "paste_settle_ms": 0, "sound_repeat_s": 0}
+MINIMUMS = {"interval_ms": 50, "key_delay_ms": 0, "paste_settle_ms": 0, "sound_repeat_s": 0}
+_BOOLEANS = ("update_check", "debug")
+
+# The explanation written above each key in config.toml, in file order.
+_DOCS = (
+    ("interval_ms", "How often the screen is checked, in milliseconds (50 or more)."),
+    (
+        "capture",
+        'What is captured: "screen" (every monitor, sees only what is visible) or\n'
+        '"window" (one window picked by window_title, also while it is covered).',
+    ),
+    ("window_title", 'For capture = "window": part of the window\'s title.'),
+    ("search", 'Where the dialog is looked for: "center" (middle 60% of each monitor) or "full".'),
+    ("profiles", "Profiles to watch. Empty means all of them."),
+    (
+        "relay",
+        'How the answer reaches the dialog: "paste" (clipboard + Ctrl+V), "type"\n'
+        '(key by key) or "focus" (nothing is sent; the window is brought to the\n'
+        "front and you type there).",
+    ),
+    ("submit", 'After the answer is entered: "click" (the confirm button), "enter" or "none".'),
+    (
+        "typing",
+        'Only for relay = "type": "scancode" (key positions of a US keyboard) or\n'
+        '"unicode" (the characters themselves, for other layouts and ordinary apps).',
+    ),
+    ("key_delay_ms", "Pause between each click and key, in milliseconds."),
+    (
+        "paste_settle_ms",
+        'Only for relay = "paste": how long the window gets to take the pasted text\n'
+        "before the clipboard is put back, in milliseconds. Raise it if the old\n"
+        "clipboard content gets pasted instead of the answer.",
+    ),
+    ("hotkey", 'Global hotkey that jumps to the panel (or to the window in "focus" mode).'),
+    ("sound_file", "Alert sound: a .wav path, or empty for the built-in one."),
+    ("sound_repeat_s", "Seconds between repeats of the alert while unanswered. 0 plays it once."),
+    (
+        "update_check",
+        "Look for a newer release on GitHub (20 seconds after start, then every six\n"
+        "hours). Nothing is downloaded: the panel and the tray menu link to it.",
+    ),
+    ("update_repo", "Where releases are published, as owner/name."),
+    (
+        "github_token",
+        "Only for a private update_repo: a GitHub token that can read it (the\n"
+        "NEHA_CAPTCHA_GITHUB_TOKEN environment variable works too). Leave empty for a\n"
+        "public one: the check then reads github.com directly and does not use the\n"
+        "rate-limited GitHub API.",
+    ),
+    ("debug", "true logs the match score every check and saves the last frame to debug/."),
+)
+
+
+def render_config(cfg: Config) -> str:
+    """config.toml for `cfg`, every key preceded by its explanation."""
+    blocks = []
+    for key, explanation in _DOCS:
+        comment = "\n".join(f"# {line}" for line in explanation.split("\n"))
+        blocks.append(f"{comment}\n{key} = {_toml(getattr(cfg, key))}\n")
+    return "\n".join(blocks)
+
+
+def save_config(path: Path, cfg: Config) -> None:
+    # Written beside the target and swapped in, so a crash never leaves half a file.
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(render_config(cfg), encoding="utf-8")
+    os.replace(temporary, path)
 
 
 def load_config(path: Path) -> tuple[Config, list[str]]:
@@ -102,40 +113,66 @@ def load_config(path: Path) -> tuple[Config, list[str]]:
         raw = tomllib.loads(path.read_text(encoding="utf-8-sig"))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError) as error:
         return Config(), [f"{path.name} could not be read, using defaults: {error}"]
+    return validate_values(raw)
 
+
+def validate_values(raw: dict) -> tuple[Config, list[str]]:
+    """A Config from loosely typed values. Each rejected value keeps its default and adds one problem line."""
     known = {field.name for field in fields(Config)}
     cfg = Config()
-    warnings: list[str] = []
+    problems: list[str] = []
     for key, value in raw.items():
         if key not in known:
-            warnings.append(f"unknown key '{key}' ignored")
+            problems.append(f"unknown key '{key}' ignored")
             continue
         problem = _problem(key, value)
         if problem:
-            warnings.append(f"{key} = {value!r} {problem}, using {getattr(cfg, key)!r}")
+            shown = "(hidden)" if key == "github_token" else repr(value)
+            problems.append(f"{key} = {shown} {problem}, using {getattr(cfg, key)!r}")
             continue
         cfg = replace(cfg, **{key: tuple(value) if key == "profiles" else value})
     if cfg.capture == "window" and not cfg.window_title.strip():
-        warnings.append('capture = "window" needs window_title, using "screen"')
+        problems.append('capture = "window" needs window_title, using "screen"')
         cfg = replace(cfg, capture="screen")
-    return cfg, warnings
+    return cfg, problems
 
 
 def _problem(key: str, value: object) -> str | None:
-    if key in _CHOICES:
-        if value not in _CHOICES[key]:
-            return f"is not one of {', '.join(_CHOICES[key])}"
+    if key in CHOICES:
+        if value not in CHOICES[key]:
+            return f"is not one of {', '.join(CHOICES[key])}"
         return None
-    if key in _MINIMUMS:
+    if key in MINIMUMS:
         if isinstance(value, bool) or not isinstance(value, int):
             return "is not a whole number"
-        if value < _MINIMUMS[key]:
-            return f"is below {_MINIMUMS[key]}"
+        if value < MINIMUMS[key]:
+            return f"is below {MINIMUMS[key]}"
         return None
-    if key in ("debug", "update_check"):
+    if key in _BOOLEANS:
         return None if isinstance(value, bool) else "is not true or false"
     if key == "profiles":
-        if isinstance(value, list) and all(isinstance(item, str) for item in value):
+        if isinstance(value, (list, tuple)) and all(isinstance(item, str) for item in value):
             return None
         return "is not a list of names"
-    return None if isinstance(value, str) else "is not text"
+    if not isinstance(value, str):
+        return "is not text"
+    if key == "hotkey":
+        try:
+            parse_hotkey(value)
+        except ValueError:
+            return "is not a hotkey like ctrl+alt+c"
+    return None
+
+
+def _toml(value: object) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, tuple):
+        return "[" + ", ".join(_toml(item) for item in value) + "]"
+    # A JSON string is a valid TOML basic string, except that TOML also wants DEL escaped.
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+DEFAULT_CONFIG_TOML = render_config(Config())

@@ -24,15 +24,17 @@ def fit_image(bgr: np.ndarray, max_width: int = MAX_IMAGE_WIDTH) -> Image.Image:
 class FlatButton(tk.Label):
     """A label that behaves like a button: native buttons ignore colours on some platforms."""
 
-    def __init__(self, parent: tk.Misc, label: str, command: Callable[[], object]) -> None:
+    def __init__(self, parent: tk.Misc, label: str, command: Callable[[], object], primary: bool = True) -> None:
+        resting = theme.BRAND if primary else theme.PANEL_2
+        hovered = theme.BRAND_ACTIVE if primary else theme.BORDER
         super().__init__(
-            parent, text=theme.eyebrow(label), bg=theme.BRAND, fg="#ffffff",
+            parent, text=theme.eyebrow(label), bg=resting, fg="#ffffff" if primary else theme.FG,
             font=(theme.FONT, 8, "bold"), cursor="hand2", padx=16,
         )
         self._command = command
         self.bind("<Button-1>", lambda event: self.invoke())
-        self.bind("<Enter>", lambda event: self.config(bg=theme.BRAND_ACTIVE))
-        self.bind("<Leave>", lambda event: self.config(bg=theme.BRAND))
+        self.bind("<Enter>", lambda event: self.config(bg=hovered))
+        self.bind("<Leave>", lambda event: self.config(bg=resting))
 
     def invoke(self) -> None:
         self._command()

@@ -12,7 +12,7 @@ import cv2
 
 from . import __version__
 from .capture import Frame, ScreenSource, WindowSource
-from .config import Config, load_config
+from .config import Config, load_config, save_config
 from .controller import Controller
 from .debug import save_debug_frame
 from .detect import Match, best_match, search_region
@@ -71,12 +71,15 @@ class ActionPump:
         log: logging.Logger,
         on_pause_changed=lambda: None,
         on_update=lambda release: None,
+        on_settings=lambda: None,
     ) -> None:
         self._actions = actions
-        self._controller = controller
+        # Public: saving settings rebuilds the controller and swaps it in here.
+        self.controller = controller
         self._log = log
         self._on_pause_changed = on_pause_changed
         self._on_update = on_update
+        self._on_settings = on_settings
 
     def process(self) -> bool:
         """False once quit was requested."""
@@ -89,15 +92,17 @@ class ActionPump:
                 return False
             try:
                 if kind == "events":
-                    self._controller.handle(payload)
+                    self.controller.handle(payload)
                 elif kind == "hotkey":
-                    self._controller.hotkey()
+                    self.controller.hotkey()
                 elif kind == "pause":
-                    self._controller.paused = not self._controller.paused
-                    self._log.info("paused" if self._controller.paused else "resumed")
+                    self.controller.paused = not self.controller.paused
+                    self._log.info("paused" if self.controller.paused else "resumed")
                     self._on_pause_changed()
                 elif kind == "update":
                     self._on_update(payload)
+                elif kind == "settings":
+                    self._on_settings()
             except Exception:
                 self._log.exception("%s action failed", kind)
 
@@ -120,17 +125,16 @@ def build_watcher(
     else:
         source = ScreenSource(layout=layout)
 
-    on_debug = None
-    if cfg.debug and debug_dir is not None:
-        by_name = {profile.name: profile for profile in profiles}
+    by_name = {profile.name: profile for profile in profiles}
 
-        def on_debug(name: str, frame: Frame, match: Match | None) -> None:
-            if match is None:
-                log.info("debug %s: frame too small for the anchor", name)
-            else:
-                log.info("debug %s: score %.3f at %.2fx", name, match.score, match.scale)
-            save_debug_frame(debug_dir, name, frame, match, by_name[name])
+    def debug_sink(name: str, frame: Frame, match: Match | None) -> None:
+        if match is None:
+            log.info("debug %s: frame too small for the anchor", name)
+        else:
+            log.info("debug %s: score %.3f at %.2fx", name, match.score, match.scale)
+        save_debug_frame(debug_dir, name, frame, match, by_name[name])
 
+    on_debug = debug_sink if cfg.debug and debug_dir is not None else None
     return Watcher(source, profiles, cfg.search, on_debug=on_debug, log=log, mask=mask)
 
 
@@ -156,7 +160,7 @@ def selfcheck(app_directory: Path, resource_directory: Path, source=None) -> int
             for profile in bundled:
                 best_match(gray, profile.anchor, search_region(gray.shape[1], gray.shape[0], cfg.search))
         if sys.platform == "win32":
-            _selfcheck_windows_parts(frames)
+            _selfcheck_windows_parts(app_directory, resource_directory, cfg, log, frames)
         log.info("selfcheck ok (%d frame(s))", len(frames))
         return 0
     except Exception:
@@ -166,37 +170,23 @@ def selfcheck(app_directory: Path, resource_directory: Path, source=None) -> int
         close_logging(log)
 
 
-def _selfcheck_windows_parts(frames: list[Frame]) -> None:
-    """Builds the panel and the tray icon once, so a missing bundled piece fails here."""
-    import tkinter as tk
-
-    from .panel import Panel
-    from .win32 import clipboard, hotkey, input, sound, windows  # noqa: F401
-
-    root = tk.Tk()
+def _selfcheck_windows_parts(base: Path, resources: Path, cfg: Config, log: logging.Logger, frames: list[Frame]) -> None:
+    """Builds the whole app, rebuilds it as saving settings does, and opens the settings window, without running it."""
+    app = App(base, resources, log)
     try:
-        root.withdraw()
-        panel = Panel(
-            root, "paste", lambda answer: None, lambda: None, lambda: None,
-            _show_hook(windows), version=__version__, hotkey="ctrl+alt+c",
-        )
-        panel.set_update("v9.9.9 available", lambda: None)
-        panel.show("selfcheck")
+        app.apply(cfg)
+        app.panel.set_update("v9.9.9 available", lambda: None)
+        app.panel.show("selfcheck")
         if frames:
-            panel.update_image(frames[0].image[:186, :234])
-        root.update()
-        panel.hide()
+            app.panel.update_image(frames[0].image[:186, :234])
+        app.root.update()
+        app.panel.hide()
+        app.apply(cfg)
+        app.open_settings()
+        app.root.update()
+        app.settings.cancel()
     finally:
-        root.destroy()
-    _tray_icon(queue.Queue(), None, Path("config.toml"), Path(LOG_NAME), {"release": None})
-
-
-def _show_hook(windows):
-    def hook(hwnd: int) -> None:
-        windows.show_no_activate(hwnd)
-        windows.round_corners(hwnd)
-
-    return hook
+        app.close()
 
 
 def _update_token(cfg: Config) -> str:
@@ -234,198 +224,298 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _run() -> int:
-    import tkinter as tk
-
-    from .panel import Panel
-    from .win32 import sound
-    from .win32 import windows as windows_api
-    from .win32.clipboard import Clipboard
-    from .win32.hotkey import HotkeyThread
-    from .win32.input import Input
-    from .win32.windows import Windows, set_dpi_aware, single_instance, virtual_desktop
+    from .win32.windows import set_dpi_aware, single_instance
 
     set_dpi_aware()
     if not single_instance(APP_NAME):
         return 0
-
     base = app_dir()
     log = setup_logging(base)
-    config_path = base / "config.toml"
-    cfg, warnings = load_config(config_path)
-    if cfg.debug:
-        log.setLevel(logging.DEBUG)
-    for warning in warnings:
-        log.warning("config: %s", warning)
-
-    profiles = select_profiles(resource_dir() / "profiles", base / "profiles", cfg.profiles, log)
-    if not profiles:
-        log.error("no profiles to watch, exiting")
+    try:
+        cfg, warnings = load_config(base / "config.toml")
+        for warning in warnings:
+            log.warning("config: %s", warning)
+        app = App(base, resource_dir(), log)
+        app.apply(cfg)
+        app.run()
+    except Exception:
+        log.exception("fatal error")
         return 1
-    log.info(
-        "started v%s: watching %s, capture=%s, relay=%s",
-        __version__, [p.name for p in profiles], cfg.capture, cfg.relay,
-    )
-
-    windows, inputs, clipboard = Windows(), Input(cfg.key_delay_ms), Clipboard()
-    custom_sound = Path(cfg.sound_file) if cfg.sound_file else None
-    sound_path = custom_sound if custom_sound and custom_sound.is_file() else resource_dir() / "assets" / "alert.wav"
-    if custom_sound and sound_path != custom_sound:
-        log.warning("sound_file %s not found, using the built-in sound", custom_sound)
-
-    def play_sound() -> None:
-        try:
-            sound.play(sound_path)
-        except Exception:
-            log.exception("could not play the alert sound")
-
-    root = tk.Tk()
-    root.withdraw()
-    root.report_callback_exception = lambda *exc_info: log.error("panel error", exc_info=exc_info)
-
-    # The window the person was working in, so focus can go back there after a relay.
-    last_external = {"hwnd": 0}
-    # Read by the watcher thread, written on the Tk thread.
-    panel_area: dict[str, Rect | None] = {"rect": None}
-
-    panel = Panel(
-        root,
-        cfg.relay,
-        on_submit=lambda answer: controller.submit(answer),
-        on_dismiss=lambda: controller.dismiss(),
-        on_focus=lambda: controller.go_to_window(),
-        show_no_activate=_show_hook(windows_api),
-        version=__version__,
-        hotkey=cfg.hotkey,
-    )
-    controller = Controller(
-        cfg,
-        panel,
-        play_sound,
-        relay=lambda answer, detection: relay_answer(
-            answer, detection.placement, cfg, inputs, windows, clipboard,
-            restore_to=last_external["hwnd"] or None, target=detection.hwnd,
-        ),
-        focus=lambda detection: focus_target(detection.placement, windows, target=detection.hwnd),
-        log=log,
-    )
-
-    watcher = build_watcher(
-        cfg, profiles, base / "debug", log, mask=lambda: panel_area["rect"], layout=virtual_desktop
-    )
-    actions: queue.Queue = queue.Queue()
-    stop = threading.Event()
-
-    def watch() -> None:
-        interval = cfg.interval_ms / 1000
-        while not stop.is_set():
-            started = time.monotonic()
-            if not controller.paused:
-                events = watcher.tick()
-                if events:
-                    actions.put(("events", events))
-            stop.wait(max(0.0, interval - (time.monotonic() - started)))
-
-    hotkey = None
-    try:
-        hotkey = HotkeyThread(*parse_hotkey(cfg.hotkey), lambda: actions.put(("hotkey", None)))
-        hotkey.start()
-        if not hotkey.registered:
-            log.warning("hotkey %s is taken by another program, continuing without it", cfg.hotkey)
-    except ValueError as error:
-        log.warning("%s, continuing without a hotkey", error)
-
-    newer: dict[str, Release | None] = {"release": None}
-    icon = _tray_icon(actions, controller, config_path, base / LOG_NAME, newer)
-
-    def update_found(release: Release) -> None:
-        log.info("version %s is available: %s", release.version, release.url)
-        newer["release"] = release
-        panel.set_update(f"{release.version} available", lambda: webbrowser.open(release.url))
-        icon.update_menu()
-        try:
-            icon.notify(f"Version {release.version} is available. Open the tray menu to get it.", APP_NAME)
-        except Exception:
-            log.debug("tray notifications are not available", exc_info=True)
-
-    pump = ActionPump(actions, controller, log, on_pause_changed=icon.update_menu, on_update=update_found)
-
-    if cfg.update_check:
-        token = _update_token(cfg)
-        threading.Thread(
-            target=poll_updates,
-            args=(
-                lambda: check_for_update(__version__, cfg.update_repo, token),
-                lambda release: actions.put(("update", release)),
-                stop,
-                log,
-            ),
-            name="updates",
-            daemon=True,
-        ).start()
-
-    def drain() -> None:
-        keep_running = True
-        try:
-            foreground = windows.foreground()
-            if foreground and foreground != panel.hwnd():
-                last_external["hwnd"] = foreground
-            keep_running = pump.process()
-            panel_area["rect"] = panel.screen_rect()
-        except Exception:
-            log.exception("event loop error")
-        finally:
-            # Always rescheduled: without it the panel and the tray stop responding.
-            if keep_running:
-                root.after(POLL_MS, drain)
-            else:
-                root.quit()
-
-    def run_tray() -> None:
-        try:
-            icon.run()
-        except Exception:
-            log.exception("tray icon failed")
-
-    threading.Thread(target=watch, name="watcher", daemon=True).start()
-    threading.Thread(target=run_tray, name="tray", daemon=True).start()
-    root.after(POLL_MS, drain)
-    try:
-        root.mainloop()
     finally:
-        stop.set()
-        icon.stop()
-        if hotkey is not None:
-            hotkey.stop()
         log.info("stopped")
         close_logging(log)
     return 0
 
 
-def _tray_icon(
-    actions: queue.Queue, controller: Controller | None, config_path: Path, log_path: Path, newer: dict
-):
-    import pystray
+class App:
+    """The running app. Tk, the tray and the threads live as long as it does;
+    everything built from the settings is rebuilt by `apply`."""
 
-    from .icon import draw_icon
+    def __init__(self, base: Path, resources: Path, log: logging.Logger) -> None:
+        import tkinter as tk
 
-    def open_release() -> None:
-        if newer["release"] is not None:
-            webbrowser.open(newer["release"].url)
+        from .win32 import windows as win
+        from .win32.clipboard import Clipboard
 
-    menu = pystray.Menu(
-        pystray.MenuItem(f"{APP_NAME} v{__version__}", None, enabled=False),
-        pystray.MenuItem(
-            lambda item: f"Get {newer['release'].version}" if newer["release"] else "",
-            open_release,
-            visible=lambda item: newer["release"] is not None,
-        ),
-        pystray.Menu.SEPARATOR,
-        pystray.MenuItem(
-            lambda item: "Resume" if controller is not None and controller.paused else "Pause",
-            lambda: actions.put(("pause", None)),
-        ),
-        pystray.MenuItem("Open config", lambda: os.startfile(config_path)),
-        pystray.MenuItem("Open log", lambda: os.startfile(log_path)),
-        pystray.MenuItem("Quit", lambda: actions.put(("quit", None))),
-    )
-    return pystray.Icon(APP_NAME, draw_icon(64), APP_NAME, menu)
+        self.base = base
+        self.resources = resources
+        self.log = log
+        self.config_path = base / "config.toml"
+        self._win = win
+        self._windows = win.Windows()
+        self._clipboard = Clipboard()
+
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.root.report_callback_exception = lambda *exc_info: log.error("window error", exc_info=exc_info)
+
+        self.actions: queue.Queue = queue.Queue()
+        self._stop = threading.Event()
+        # The window the person was working in, so focus can go back there after a relay.
+        self._last_external = 0
+        # Read by the watcher thread, written on the Tk thread.
+        self._panel_rect: Rect | None = None
+        self._newer: Release | None = None
+        self._sound_path = resources / "assets" / "alert.wav"
+        self._hotkey = None
+        self._running = False
+
+        self.cfg: Config | None = None
+        self.panel = None
+        self.controller: Controller | None = None
+        self.watcher: Watcher | None = None
+        self.settings = None
+
+        self.icon = self._tray_icon()
+        self.pump = ActionPump(
+            self.actions,
+            None,
+            log,
+            on_pause_changed=self.icon.update_menu,
+            on_update=self._update_found,
+            on_settings=self.open_settings,
+        )
+
+    def apply(self, cfg: Config) -> None:
+        """(Re)builds the panel, controller, watcher and hotkey for `cfg`. Tk thread only."""
+        from .panel import Panel
+        from .win32.hotkey import HotkeyThread
+        from .win32.input import Input
+
+        was_paused = self.controller.paused if self.controller is not None else False
+        if self._hotkey is not None:
+            self._hotkey.stop()
+            self._hotkey = None
+        if self.panel is not None:
+            self.panel.window.destroy()
+            self._panel_rect = None
+
+        self.cfg = cfg
+        self.log.setLevel(logging.DEBUG if cfg.debug else logging.INFO)
+        profiles = select_profiles(self.resources / "profiles", self.base / "profiles", cfg.profiles, self.log)
+        if not profiles:
+            self.log.error("no profiles to watch")
+
+        custom_sound = Path(cfg.sound_file) if cfg.sound_file else None
+        self._sound_path = self.resources / "assets" / "alert.wav"
+        if custom_sound is not None:
+            if custom_sound.is_file():
+                self._sound_path = custom_sound
+            else:
+                self.log.warning("sound_file %s not found, using the built-in sound", custom_sound)
+
+        inputs = Input(cfg.key_delay_ms)
+        self.panel = Panel(
+            self.root,
+            cfg.relay,
+            on_submit=lambda answer: self.controller.submit(answer),
+            on_dismiss=lambda: self.controller.dismiss(),
+            on_focus=lambda: self.controller.go_to_window(),
+            show_no_activate=self._panel_shown,
+            version=__version__,
+            hotkey=cfg.hotkey,
+        )
+        self.controller = Controller(
+            cfg,
+            self.panel,
+            self._play_sound,
+            relay=lambda answer, detection: relay_answer(
+                answer, detection.placement, cfg, inputs, self._windows, self._clipboard,
+                restore_to=self._last_external or None, target=detection.hwnd,
+            ),
+            focus=lambda detection: focus_target(detection.placement, self._windows, target=detection.hwnd),
+            log=self.log,
+        )
+        self.controller.paused = was_paused
+        self.pump.controller = self.controller
+        if self._newer is not None:
+            self._show_update_notice()
+        self.watcher = build_watcher(
+            cfg, profiles, self.base / "debug", self.log,
+            mask=lambda: self._panel_rect, layout=self._win.virtual_desktop,
+        )
+
+        try:
+            self._hotkey = HotkeyThread(*parse_hotkey(cfg.hotkey), lambda: self.actions.put(("hotkey", None)))
+            self._hotkey.start()
+            if not self._hotkey.registered:
+                self.log.warning("hotkey %s is taken by another program, continuing without it", cfg.hotkey)
+        except ValueError as error:
+            self.log.warning("%s, continuing without a hotkey", error)
+
+        self.log.info(
+            "running v%s: watching %s, capture=%s, search=%s, relay=%s, desktop=%s",
+            __version__, [p.name for p in profiles], cfg.capture, cfg.search, cfg.relay,
+            "%dx%d at %d,%d" % (self._win.virtual_desktop()[2:] + self._win.virtual_desktop()[:2]),
+        )
+
+    def open_settings(self) -> None:
+        from .settings import SettingsWindow
+
+        if self.settings is not None and self.settings.is_open:
+            self.settings.lift()
+            return
+        self.settings = SettingsWindow(self.root, self.cfg, self._settings_saved, on_window=self._win.dark_title_bar)
+        self.settings.lift()
+
+    def run(self) -> None:
+        self._running = True
+        threading.Thread(target=self._watch, name="watcher", daemon=True).start()
+        threading.Thread(target=self._run_tray, name="tray", daemon=True).start()
+        threading.Thread(
+            target=poll_updates,
+            args=(self._check_update, lambda release: self.actions.put(("update", release)), self._stop, self.log),
+            name="updates",
+            daemon=True,
+        ).start()
+        self.root.after(POLL_MS, self._drain)
+        try:
+            self.root.mainloop()
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        self._stop.set()
+        if self._running:
+            self._running = False
+            try:
+                self.icon.stop()
+            except Exception:
+                self.log.debug("tray icon did not stop cleanly", exc_info=True)
+        if self._hotkey is not None:
+            self._hotkey.stop()
+            self._hotkey = None
+        try:
+            self.root.destroy()
+        except Exception:
+            pass
+
+    def _settings_saved(self, cfg: Config) -> None:
+        try:
+            save_config(self.config_path, cfg)
+            self.log.info("settings saved")
+        except OSError:
+            # Still applied: the person asked for these settings, and the log says they will not survive a restart.
+            self.log.exception("settings could not be written to %s; they apply until the app closes", self.config_path)
+        self.apply(cfg)
+
+    def _check_update(self) -> Release | None:
+        cfg = self.cfg
+        if cfg is None or not cfg.update_check:
+            return None
+        return check_for_update(__version__, cfg.update_repo, _update_token(cfg))
+
+    def _update_found(self, release: Release) -> None:
+        self.log.info("version %s is available: %s", release.version, release.url)
+        self._newer = release
+        self._show_update_notice()
+        self.icon.update_menu()
+        try:
+            self.icon.notify(f"Version {release.version} is available. Open the tray menu to get it.", APP_NAME)
+        except Exception:
+            self.log.debug("tray notifications are not available", exc_info=True)
+
+    def _show_update_notice(self) -> None:
+        release = self._newer
+        self.panel.set_update(f"{release.version} available", lambda: webbrowser.open(release.url))
+
+    def _panel_shown(self, hwnd: int) -> None:
+        self._win.show_no_activate(hwnd)
+        self._win.round_corners(hwnd)
+
+    def _play_sound(self) -> None:
+        from .win32 import sound
+
+        try:
+            sound.play(self._sound_path)
+        except Exception:
+            self.log.exception("could not play the alert sound")
+
+    def _watch(self) -> None:
+        current: Watcher | None = None
+        while not self._stop.is_set():
+            started = time.monotonic()
+            watcher, controller, cfg = self.watcher, self.controller, self.cfg
+            if watcher is not current:
+                # The screen grabber belongs to this thread, so the old one is released here.
+                close = getattr(getattr(current, "source", None), "close", None)
+                if close is not None:
+                    close()
+                current = watcher
+            if watcher is not None and controller is not None and not controller.paused:
+                events = watcher.tick()
+                if events:
+                    self.actions.put(("events", events))
+            interval = (cfg.interval_ms if cfg is not None else 500) / 1000
+            self._stop.wait(max(0.0, interval - (time.monotonic() - started)))
+
+    def _drain(self) -> None:
+        keep_running = True
+        try:
+            foreground = self._windows.foreground()
+            if foreground and self.panel is not None and foreground != self.panel.hwnd():
+                self._last_external = foreground
+            keep_running = self.pump.process()
+            self._panel_rect = self.panel.screen_rect() if self.panel is not None else None
+        except Exception:
+            self.log.exception("event loop error")
+        finally:
+            # Always rescheduled: without it the panel and the tray stop responding.
+            if keep_running:
+                self.root.after(POLL_MS, self._drain)
+            else:
+                self.root.quit()
+
+    def _run_tray(self) -> None:
+        try:
+            self.icon.run()
+        except Exception:
+            self.log.exception("tray icon failed")
+
+    def _tray_icon(self):
+        import pystray
+
+        from .icon import draw_icon
+
+        def open_release() -> None:
+            if self._newer is not None:
+                webbrowser.open(self._newer.url)
+
+        def paused() -> bool:
+            return self.controller is not None and self.controller.paused
+
+        menu = pystray.Menu(
+            pystray.MenuItem(f"{APP_NAME} v{__version__}", None, enabled=False),
+            pystray.MenuItem(
+                lambda item: f"Get {self._newer.version}" if self._newer is not None else "",
+                open_release,
+                visible=lambda item: self._newer is not None,
+            ),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Settings", lambda: self.actions.put(("settings", None)), default=True),
+            pystray.MenuItem(lambda item: "Resume" if paused() else "Pause", lambda: self.actions.put(("pause", None))),
+            pystray.MenuItem("Open config", lambda: os.startfile(self.config_path)),
+            pystray.MenuItem("Open log", lambda: os.startfile(self.base / LOG_NAME)),
+            pystray.MenuItem("Quit", lambda: self.actions.put(("quit", None))),
+        )
+        return pystray.Icon(APP_NAME, draw_icon(64), APP_NAME, menu)

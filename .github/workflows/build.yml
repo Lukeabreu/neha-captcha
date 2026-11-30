@@ -34,13 +34,17 @@ jobs:
           $version = python -c "import sys; sys.path.insert(0, 'src'); import neha_captcha; print(neha_captcha.__version__)"
           if ("v$version" -ne $env:GITHUB_REF_NAME) { Write-Error "tag $env:GITHUB_REF_NAME does not match version $version"; exit 1 }
 
-      - name: Render the panel
-        run: python scripts/preview_panel.py panel-preview.png
+      - name: Render the panel and the settings window
+        run: |
+          python scripts/preview_panel.py panel-preview.png
+          python scripts/preview_settings.py settings-preview.png
 
       - uses: actions/upload-artifact@v7
         with:
           name: panel-preview
-          path: panel-preview.png
+          path: |
+            panel-preview.png
+            settings-preview.png
           if-no-files-found: error
 
       - name: Build exe
