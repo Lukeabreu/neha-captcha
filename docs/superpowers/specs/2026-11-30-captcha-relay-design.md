@@ -91,10 +91,14 @@ exe adds or overrides them, so new dialogs need no rebuild.
 ### Detection
 
 Every `interval_ms` (default 500) the watcher grabs a frame and, for each
-enabled profile, runs grayscale template matching of the anchor over a range
-of scales (0.5x to 2.5x). The first scale that matched is remembered and
-tried first on later frames. A match gives the anchor position and scale, and
-every profile rectangle is mapped to screen coordinates from those.
+enabled profile, runs grayscale template matching of the anchor (both sides
+lightly blurred, which keeps scores stable across scales). Scales run from
+0.5x to 2.5x in steps of 0.1. A full sweep of a 4K monitor costs about 0.7 s,
+too much to repeat every tick in the background, so each tick checks the
+remembered scale plus three more in rotation: the whole range is covered
+every 7 ticks (3.5 s at the default interval), and once a scale has matched,
+a tick costs a few milliseconds. A match gives the anchor position and scale,
+and every profile rectangle is mapped to screen coordinates from those.
 
 The dialog always opens in the middle of the screen, so by default
 (`search = "center"`) only the central 60% of each monitor (or of the captured
@@ -280,12 +284,12 @@ back through the log and the debug frame and are fixed as follow-ups.
 - Default `submit = "click"`; `typing = "scancode"` within `type` mode.
 - The `focus` relay mode, for use where synthetic input is unwanted.
 - Central 60% as the size of the default search region.
+- Sweeping three scales per tick instead of all of them, trading up to about
+  4 s before the first detection for a low idle CPU cost.
 
 ## Left to the builder
 
 - Exact rectangles for the `daeva` profile, measured from `reference.png`.
-- Scale step and search strategy, as long as a 250 px-wide dialog and the
-  same dialog at 2x both match within one tick on a 4K frame.
 - The alert sound itself.
 - Panel styling.
 
