@@ -257,9 +257,12 @@ the same icon, drawn in code.
 
 ### Update check
 
-Twenty seconds after start and every six hours the app asks the GitHub API for
-the newest release of `update_repo` and compares its tag with the running
-version. A newer one produces a tray notification, a "Get vX.Y.Z" tray menu
+Twenty seconds after start and every six hours the app looks up the newest
+release of `update_repo` and compares its tag with the running version.
+Without a token the tag comes from the redirect of
+`github.com/<repo>/releases/latest`, not from the REST API, whose anonymous
+limit of 60 requests an hour per IP address is used up on shared networks; the
+API is used only with a token. A newer one produces a tray notification, a "Get vX.Y.Z" tray menu
 item and a link in the panel footer; each version is announced once. The link
 opens the release page: nothing is downloaded or installed. A private
 repository needs `github_token` (or `NEHA_CAPTCHA_GITHUB_TOKEN`); failures are

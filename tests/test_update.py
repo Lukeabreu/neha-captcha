@@ -49,58 +49,157 @@ def test_is_newer():
     assert not is_newer("garbage", "0.1.0") and not is_newer("0.2.0", "dev")
 
 
-def test_fetch_latest_reads_the_release_and_identifies_itself():
+def web(status, location):
+    return lambda url, timeout: (status, location)
+
+
+def test_without_a_token_the_tag_comes_from_the_releases_redirect_not_the_api():
+    asked = []
+
+    def redirect(url, timeout):
+        asked.append(url)
+        return 302, "https://github.com/someone/thing/releases/tag/v0.2.0"
+
+    def api(request, timeout):
+        raise AssertionError("the REST API must not be called without a token")
+
+    release = fetch_latest("someone/thing", opener=api, redirect=redirect)
+    assert release == Release("v0.2.0", "https://github.com/someone/thing/releases/tag/v0.2.0")
+    assert asked == ["https://github.com/someone/thing/releases/latest"]
+
+
+def test_redirect_to_the_release_list_means_nothing_is_published():
+    with pytest.raises(UpdateError, match="no release"):
+        fetch_latest("someone/thing", redirect=web(302, "https://github.com/someone/thing/releases"))
+
+
+def test_redirect_not_found_points_at_the_token():
+    with pytest.raises(UpdateError, match="github_token"):
+        fetch_latest("someone/thing", redirect=web(404, None))
+
+
+@pytest.mark.parametrize("status,location", [(200, None), (302, None), (302, ""), (500, None), (429, None)])
+def test_an_unexpected_answer_to_the_redirect_is_an_error(status, location):
+    with pytest.raises(UpdateError):
+        fetch_latest("someone/thing", redirect=web(status, location))
+
+
+def test_the_link_is_built_from_the_repository_never_taken_from_the_redirect():
+    release = fetch_latest("someone/thing", redirect=web(302, "https://evil.example/x/releases/tag/v0.3.0"))
+    assert release == Release("v0.3.0", "https://github.com/someone/thing/releases/tag/v0.3.0")
+
+
+def test_a_tag_with_odd_characters_is_decoded_and_requoted_in_the_link():
+    release = fetch_latest("a/b", redirect=web(302, "https://github.com/a/b/releases/tag/v1.0%2Bbuild%201"))
+    assert release.version == "v1.0+build 1"
+    assert release.url == "https://github.com/a/b/releases/tag/v1.0%2Bbuild%201"
+
+
+@pytest.mark.parametrize("error", [urllib.error.URLError("no route"), TimeoutError("slow"), OSError("reset")])
+def test_network_errors_on_the_redirect_become_update_errors(error):
+    def redirect(url, timeout):
+        raise error
+
+    with pytest.raises(UpdateError):
+        fetch_latest("someone/thing", redirect=redirect)
+
+
+def test_the_real_redirect_reader_does_not_follow_the_redirect():
+    import http.server
+    import threading
+
+    from neha_captcha.update import read_redirect
+
+    hits = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append((self.path, self.headers.get("User-Agent")))
+            if self.path == "/start":
+                self.send_response(302)
+                self.send_header("Location", "/releases/tag/v7.0.0")
+            else:
+                self.send_response(404 if self.path == "/missing" else 200)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        base = f"http://127.0.0.1:{server.server_port}"
+        assert read_redirect(base + "/start", 5) == (302, "/releases/tag/v7.0.0")
+        assert read_redirect(base + "/missing", 5) == (404, None)
+        assert read_redirect(base + "/plain", 5) == (200, None)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert [path for path, _ in hits] == ["/start", "/missing", "/plain"]
+    assert hits[0][1] == "neha-captcha"
+
+
+def test_with_a_token_the_api_is_used_and_the_token_sent():
     seen = []
     payload = {"tag_name": "v0.2.0", "html_url": "https://github.com/someone/thing/releases/tag/v0.2.0"}
-    release = fetch_latest("someone/thing", opener=opener_returning(payload, seen))
+
+    def redirect(url, timeout):
+        raise AssertionError("the web redirect must not be used with a token")
+
+    release = fetch_latest("someone/thing", token="secret", opener=opener_returning(payload, seen), redirect=redirect)
     assert release == Release("v0.2.0", "https://github.com/someone/thing/releases/tag/v0.2.0")
     request = seen[0]
     assert request.full_url == "https://api.github.com/repos/someone/thing/releases/latest"
     assert request.get_header("User-agent") == "neha-captcha"
-    assert request.get_header("Authorization") is None
+    assert request.get_header("Authorization") == "Bearer secret"
 
 
-def test_fetch_latest_sends_the_token_when_given():
-    seen = []
-    fetch_latest("someone/thing", token="secret", opener=opener_returning({"tag_name": "v1", "html_url": ""}, seen))
-    assert seen[0].get_header("Authorization") == "Bearer secret"
-
-
-def test_a_link_that_is_not_on_github_is_replaced():
+def test_an_api_link_that_is_not_on_github_is_replaced():
     release = fetch_latest(
-        "someone/thing", opener=opener_returning({"tag_name": "v1", "html_url": "https://evil.example/x"}, [])
+        "someone/thing", token="t", opener=opener_returning({"tag_name": "v1", "html_url": "https://evil.example/x"}, [])
     )
     assert release.url == "https://github.com/someone/thing/releases/latest"
 
 
-def test_not_found_points_at_the_token():
+def test_api_not_found_points_at_the_token():
     def opener(request, timeout):
         raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)
 
     with pytest.raises(UpdateError, match="github_token"):
-        fetch_latest("someone/thing", opener=opener)
+        fetch_latest("someone/thing", token="t", opener=opener)
+
+
+@pytest.mark.parametrize("code", [403, 429])
+def test_api_rate_limit_or_refusal_is_reported_as_such(code):
+    def opener(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, code, "Forbidden", {}, None)
+
+    with pytest.raises(UpdateError, match="rate limit"):
+        fetch_latest("someone/thing", token="t", opener=opener)
 
 
 @pytest.mark.parametrize("error", [urllib.error.URLError("no route"), TimeoutError("slow"), ValueError("bad json")])
-def test_network_and_format_errors_become_update_errors(error):
+def test_api_network_and_format_errors_become_update_errors(error):
     def opener(request, timeout):
         raise error
 
     with pytest.raises(UpdateError):
-        fetch_latest("someone/thing", opener=opener)
+        fetch_latest("someone/thing", token="t", opener=opener)
 
 
-def test_a_reply_without_a_tag_is_an_error():
+def test_an_api_reply_without_a_tag_is_an_error():
     with pytest.raises(UpdateError):
-        fetch_latest("someone/thing", opener=opener_returning({"message": "hi"}, []))
+        fetch_latest("someone/thing", token="t", opener=opener_returning({"message": "hi"}, []))
 
 
 @pytest.mark.parametrize("repo", ["", "nothing", "a/b/c", "a b/c", "../x"])
 def test_a_malformed_repository_name_is_refused_before_any_request(repo):
-    seen = []
+    asked = []
     with pytest.raises(UpdateError):
-        fetch_latest(repo, opener=opener_returning({"tag_name": "v9"}, seen))
-    assert seen == []
+        fetch_latest(repo, redirect=lambda url, timeout: asked.append(url) or (302, "x"))
+    with pytest.raises(UpdateError):
+        fetch_latest(repo, token="t", opener=opener_returning({"tag_name": "v9"}, asked))
+    assert asked == []
 
 
 def test_check_for_update_returns_only_newer_releases():

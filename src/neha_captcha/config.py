@@ -73,8 +73,10 @@ sound_repeat_s = 10
 update_check = true
 update_repo = "Lukeabreu/neha-captcha"
 
-# Needed while update_repo is private: a GitHub token that can read it. The
-# NEHA_CAPTCHA_GITHUB_TOKEN environment variable works too.
+# Only for a private update_repo: a GitHub token that can read it (the
+# NEHA_CAPTCHA_GITHUB_TOKEN environment variable works too). Leave empty for a
+# public one: the check then reads github.com directly and does not use the
+# rate-limited GitHub API.
 github_token = ""
 
 # true logs the match score every check and saves the last frame to debug/.

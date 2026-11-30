@@ -20,7 +20,7 @@ from .keys import parse_hotkey
 from .paths import app_dir, resource_dir
 from .profiles import Profile, Rect, load_profiles
 from .relay import focus_target, relay_answer
-from .update import Release, check_for_update, poll_updates
+from .update import Release, check_for_update, fetch_latest, is_newer, poll_updates
 from .watcher import Watcher
 
 APP_NAME = "neha-captcha"
@@ -199,10 +199,34 @@ def _show_hook(windows):
     return hook
 
 
+def _update_token(cfg: Config) -> str:
+    return cfg.github_token or os.environ.get("NEHA_CAPTCHA_GITHUB_TOKEN", "")
+
+
+def check_update_now(app_directory: Path, fetch=fetch_latest) -> int:
+    """One update check, with the outcome written to the log. 1 when the release could not be read."""
+    log = setup_logging(app_directory)
+    try:
+        cfg, _ = load_config(app_directory / "config.toml")
+        release = fetch(cfg.update_repo, _update_token(cfg))
+        if is_newer(release.version, __version__):
+            log.info("update check: %s is available (running v%s): %s", release.version, __version__, release.url)
+        else:
+            log.info("update check: v%s is the newest (latest release %s)", __version__, release.version)
+        return 0
+    except Exception as error:
+        log.error("update check failed: %s", error)
+        return 1
+    finally:
+        close_logging(log)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if "--selfcheck" in args:
         return selfcheck(app_dir(), resource_dir())
+    if "--check-update" in args:
+        return check_update_now(app_dir())
     if sys.platform != "win32":
         print(f"{APP_NAME} runs on Windows only")
         return 1
@@ -326,7 +350,7 @@ def _run() -> int:
     pump = ActionPump(actions, controller, log, on_pause_changed=icon.update_menu, on_update=update_found)
 
     if cfg.update_check:
-        token = cfg.github_token or os.environ.get("NEHA_CAPTCHA_GITHUB_TOKEN", "")
+        token = _update_token(cfg)
         threading.Thread(
             target=poll_updates,
             args=(

@@ -157,7 +157,7 @@ wrong value falls back to its default and is reported in the log; it never stops
 | `sound_repeat_s` | `10` | Seconds between repeats while unanswered; `0` plays once |
 | `update_check` | `true` | Look for newer releases |
 | `update_repo` | `"Lukeabreu/neha-captcha"` | Where releases are published |
-| `github_token` | `""` | Needed while `update_repo` is private |
+| `github_token` | `""` | Only for a private `update_repo` |
 | `debug` | `false` | Log the match score every check and save the last frame to `debug/` |
 
 ## Profiles
@@ -199,15 +199,20 @@ of `update_repo`. When there is a newer one, a tray notification appears, the tr
 **Get vX.Y.Z** item and the panel footer shows a link. Nothing is downloaded or installed for
 you: the link opens the release page, and you replace the exe yourself.
 
-Releases of a **private** repository need a token. Create a fine-grained GitHub token with
-read-only *Contents* access to the repository and put it in `config.toml`:
+For a public repository no token is needed, and the check does not touch GitHub's REST API (which
+allows only 60 anonymous requests an hour per IP address and fails on shared networks): the
+version comes from the redirect of `github.com/<repo>/releases/latest`.
+
+Releases of a **private** repository need a token, and are then read through the API. Create a
+fine-grained GitHub token with read-only *Contents* access to the repository and put it in
+`config.toml`:
 
 ```toml
 github_token = "github_pat_..."
 ```
 
-or set the `NEHA_CAPTCHA_GITHUB_TOKEN` environment variable. A public repository needs none.
-Set `update_check = false` to turn the check off.
+or set the `NEHA_CAPTCHA_GITHUB_TOKEN` environment variable. Set `update_check = false` to turn
+the check off.
 
 ## Troubleshooting
 
@@ -293,6 +298,8 @@ python -m venv .venv
 .venv/bin/python -m pytest -q
 .venv/bin/python scripts/preview_panel.py panel.png   # render the panel to a picture
 ```
+
+`neha-captcha.exe --check-update` runs one update check and writes the outcome to the log.
 
 `python run.py` starts the app (Windows). `python run.py --selfcheck` loads the config and
 profiles, captures one frame, runs detection, builds the panel and the tray icon, then exits

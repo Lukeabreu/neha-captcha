@@ -167,3 +167,35 @@ def test_version_is_the_same_everywhere():
 
     project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
     assert project["version"] == neha_captcha.__version__ == "0.2.0"
+
+
+def test_check_update_now_logs_a_newer_release(tmp_path):
+    from neha_captcha.app import check_update_now
+    from neha_captcha.update import Release
+
+    code = check_update_now(tmp_path, fetch=lambda repo, token: Release("v99.0.0", "https://github.com/a/b/releases/tag/v99.0.0"))
+    log = (tmp_path / "neha-captcha.log").read_text()
+    assert code == 0 and "v99.0.0 is available" in log
+
+
+def test_check_update_now_logs_when_current(tmp_path):
+    from neha_captcha.app import check_update_now
+    from neha_captcha.update import Release
+
+    code = check_update_now(tmp_path, fetch=lambda repo, token: Release("v0.0.1", "u"))
+    assert code == 0 and "is the newest" in (tmp_path / "neha-captcha.log").read_text()
+
+
+def test_check_update_now_reports_failure_without_the_token(tmp_path):
+    from neha_captcha.app import check_update_now
+    from neha_captcha.update import UpdateError
+
+    (tmp_path / "config.toml").write_text('github_token = "sekret"\n')
+
+    def fetch(repo, token):
+        assert token == "sekret"
+        raise UpdateError("GitHub could not be reached: offline")
+
+    code = check_update_now(tmp_path, fetch=fetch)
+    log = (tmp_path / "neha-captcha.log").read_text()
+    assert code == 1 and "offline" in log and "sekret" not in log
