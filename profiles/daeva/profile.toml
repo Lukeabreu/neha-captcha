@@ -1,0 +1,4 @@
+threshold = 0.85
+dialog = [-37, -4, 234, 186]
+input = [55, 149]
+confirm = [80, 244]
