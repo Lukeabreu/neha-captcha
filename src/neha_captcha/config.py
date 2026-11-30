@@ -1,0 +1,116 @@
+import tomllib
+from dataclasses import dataclass, fields, replace
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class Config:
+    interval_ms: int = 500
+    capture: str = "screen"
+    window_title: str = ""
+    search: str = "center"
+    profiles: tuple[str, ...] = ()
+    relay: str = "paste"
+    submit: str = "click"
+    typing: str = "scancode"
+    key_delay_ms: int = 30
+    hotkey: str = "ctrl+alt+c"
+    sound_file: str = ""
+    sound_repeat_s: int = 10
+    debug: bool = False
+
+
+DEFAULT_CONFIG_TOML = """\
+# How often the screen is checked, in milliseconds (50 or more).
+interval_ms = 500
+
+# What is captured: "screen" (every monitor, sees only what is visible) or
+# "window" (one window picked by window_title, also while it is covered).
+capture = "screen"
+window_title = ""
+
+# Where the dialog is looked for: "center" (middle 60% of each monitor) or "full".
+search = "center"
+
+# Profiles to watch. Empty means all of them.
+profiles = []
+
+# How the answer reaches the dialog: "paste" (clipboard + Ctrl+V), "type"
+# (key by key) or "focus" (nothing is sent; the window is brought to the
+# front and you type there).
+relay = "paste"
+
+# After the answer is entered: "click" (the confirm button), "enter" or "none".
+submit = "click"
+
+# Only for relay = "type": "scancode" or "unicode".
+typing = "scancode"
+
+# Pause between each click and key, in milliseconds.
+key_delay_ms = 30
+
+# Global hotkey that jumps to the panel (or to the window in "focus" mode).
+hotkey = "ctrl+alt+c"
+
+# Alert sound: a .wav path, or empty for the built-in one.
+sound_file = ""
+
+# Seconds between repeats of the alert while unanswered. 0 plays it once.
+sound_repeat_s = 10
+
+# true logs the match score every check and saves the last frame to debug/.
+debug = false
+"""
+
+_CHOICES = {
+    "capture": ("screen", "window"),
+    "search": ("center", "full"),
+    "relay": ("paste", "type", "focus"),
+    "submit": ("click", "enter", "none"),
+    "typing": ("scancode", "unicode"),
+}
+_MINIMUMS = {"interval_ms": 50, "key_delay_ms": 0, "sound_repeat_s": 0}
+
+
+def load_config(path: Path) -> tuple[Config, list[str]]:
+    if not path.exists():
+        path.write_text(DEFAULT_CONFIG_TOML, encoding="utf-8")
+        return Config(), []
+    try:
+        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError) as error:
+        return Config(), [f"{path.name} could not be read, using defaults: {error}"]
+
+    known = {field.name for field in fields(Config)}
+    cfg = Config()
+    warnings: list[str] = []
+    for key, value in raw.items():
+        if key not in known:
+            warnings.append(f"unknown key '{key}' ignored")
+            continue
+        problem = _problem(key, value)
+        if problem:
+            warnings.append(f"{key} = {value!r} {problem}, using {getattr(cfg, key)!r}")
+            continue
+        cfg = replace(cfg, **{key: tuple(value) if key == "profiles" else value})
+    return cfg, warnings
+
+
+def _problem(key: str, value: object) -> str | None:
+    if key in _CHOICES:
+        if value not in _CHOICES[key]:
+            return f"is not one of {', '.join(_CHOICES[key])}"
+        return None
+    if key in _MINIMUMS:
+        if isinstance(value, bool) or not isinstance(value, int):
+            return "is not a whole number"
+        if value < _MINIMUMS[key]:
+            return f"is below {_MINIMUMS[key]}"
+        return None
+    if key == "debug":
+        return None if isinstance(value, bool) else "is not true or false"
+    if key == "profiles":
+        if isinstance(value, list) and all(isinstance(item, str) for item in value):
+            return None
+        return "is not a list of names"
+    return None if isinstance(value, str) else "is not text"
