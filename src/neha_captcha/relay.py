@@ -1,0 +1,135 @@
+import enum
+import time
+from collections.abc import Callable
+from typing import Protocol
+
+from .config import Config
+from .keys import scancode_for
+from .profiles import Placement
+
+# How long the target gets to read the clipboard before it is put back.
+CLIPBOARD_SETTLE_S = 0.1
+
+
+class InputBackend(Protocol):
+    def cursor_pos(self) -> tuple[int, int]: ...
+    def set_cursor_pos(self, x: int, y: int) -> None: ...
+    def click(self, x: int, y: int) -> None: ...
+    def key_combo(self, *keys: str) -> None: ...
+    def type_scancode(self, text: str) -> None: ...
+    def type_unicode(self, text: str) -> None: ...
+
+
+class WindowBackend(Protocol):
+    def foreground(self) -> int: ...
+    def set_foreground(self, hwnd: int) -> bool: ...
+    def window_at(self, x: int, y: int) -> int: ...
+    def is_elevated(self, hwnd: int) -> bool: ...
+    def self_elevated(self) -> bool: ...
+
+
+class ClipboardBackend(Protocol):
+    def get_text(self) -> str | None: ...
+    def set_text(self, text: str) -> None: ...
+    def clear(self) -> None: ...
+
+
+class RelayResult(enum.Enum):
+    SENT = "sent"
+    NEEDS_ADMIN = "needs_admin"
+    NO_WINDOW = "no_window"
+    NOT_FOCUSED = "not_focused"
+
+
+def focus_target(placement: Placement, win: WindowBackend) -> RelayResult:
+    target = win.window_at(placement.input.x, placement.input.y)
+    if not target:
+        return RelayResult.NO_WINDOW
+    win.set_foreground(target)
+    return RelayResult.SENT if win.foreground() == target else RelayResult.NOT_FOCUSED
+
+
+def relay_answer(
+    answer: str,
+    placement: Placement,
+    cfg: Config,
+    inp: InputBackend,
+    win: WindowBackend,
+    clip: ClipboardBackend,
+    sleep: Callable[[float], None] = time.sleep,
+) -> RelayResult:
+    target = win.window_at(placement.input.x, placement.input.y)
+    if not target:
+        return RelayResult.NO_WINDOW
+    # Windows drops synthetic input aimed at a process more privileged than the sender.
+    if win.is_elevated(target) and not win.self_elevated():
+        return RelayResult.NEEDS_ADMIN
+
+    delay = cfg.key_delay_ms / 1000
+    previous = win.foreground()
+    cursor = inp.cursor_pos()
+    if previous != target:
+        win.set_foreground(target)
+        sleep(delay)
+        # Typing without the target in front would land in whatever app is.
+        if win.foreground() != target:
+            return RelayResult.NOT_FOCUSED
+
+    try:
+        inp.click(placement.input.x, placement.input.y)
+        sleep(delay)
+        inp.key_combo("ctrl", "a")
+        sleep(delay)
+        if cfg.relay == "paste":
+            _paste(answer, inp, clip, sleep, delay)
+        else:
+            _type(answer, cfg.typing, inp)
+        sleep(delay)
+        if cfg.submit == "click":
+            inp.click(placement.confirm.x, placement.confirm.y)
+            sleep(delay)
+        elif cfg.submit == "enter":
+            inp.key_combo("enter")
+            sleep(delay)
+    finally:
+        inp.set_cursor_pos(*cursor)
+        if previous and previous != target:
+            win.set_foreground(previous)
+    return RelayResult.SENT
+
+
+def _paste(answer: str, inp: InputBackend, clip: ClipboardBackend, sleep, delay: float) -> None:
+    saved = clip.get_text()
+    clip.set_text(answer)
+    try:
+        sleep(delay)
+        inp.key_combo("ctrl", "v")
+        sleep(CLIPBOARD_SETTLE_S)
+    finally:
+        if saved is None:
+            clip.clear()
+        else:
+            clip.set_text(saved)
+
+
+def _type(answer: str, typing: str, inp: InputBackend) -> None:
+    if typing == "unicode":
+        inp.type_unicode(answer)
+        return
+    run, run_is_scancode = "", True
+    for character in answer:
+        is_scancode = scancode_for(character) is not None
+        if run and is_scancode != run_is_scancode:
+            _send_run(run, run_is_scancode, inp)
+            run = ""
+        run += character
+        run_is_scancode = is_scancode
+    if run:
+        _send_run(run, run_is_scancode, inp)
+
+
+def _send_run(run: str, is_scancode: bool, inp: InputBackend) -> None:
+    if is_scancode:
+        inp.type_scancode(run)
+    else:
+        inp.type_unicode(run)
