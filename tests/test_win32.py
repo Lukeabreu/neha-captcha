@@ -249,9 +249,10 @@ def tray_icon():
     icon = Icon("neha-captcha-test", draw_icon(64), "neha-captcha test")
     thread = threading.Thread(target=icon.run, daemon=True)
     thread.start()
-    deadline = time.monotonic() + 5
+    # The first icon of a session can take a while: the shell builds its notification area on demand.
+    deadline = time.monotonic() + 30
     while time.monotonic() < deadline and icon.ensure() == "missing":
-        time.sleep(0.05)
+        time.sleep(0.1)
     if icon.ensure() == "missing":
         icon.stop()
         pytest.skip("this session has no notification area to put a tray icon in")
