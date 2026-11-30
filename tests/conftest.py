@@ -1,3 +1,4 @@
+import time
 import tkinter as tk
 
 import pytest
@@ -7,10 +8,17 @@ import pytest
 def _tk_session_root():
     # One interpreter for the whole run: creating and destroying many of them
     # makes Tcl intermittently fail to find its own library on Windows.
-    try:
-        root = tk.Tk()
-    except tk.TclError as error:
-        pytest.skip(f"no display for tkinter: {error}")
+    root = None
+    # On Windows runners Tcl now and then fails to find its own library on the first try.
+    for attempt in range(4):
+        try:
+            root = tk.Tk()
+            break
+        except tk.TclError as error:
+            failure = error
+            time.sleep(0.5)
+    if root is None:
+        pytest.skip(f"no display for tkinter: {failure}")
     root.withdraw()
     yield root
     root.destroy()

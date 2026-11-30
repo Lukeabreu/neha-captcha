@@ -419,3 +419,35 @@ def test_a_failing_lost_handler_does_not_stop_the_gone_event(caplog):
     w = full_watcher(frames((700, 300, 1.0), (700, 300, 1.0), None, None, None), on_lost=boom, log=logging.getLogger("test"))
     events = [w.tick() for _ in range(5)]
     assert events[4] == [Gone("daeva")] and "disk full" in caplog.text
+
+
+def test_every_scale_is_tried_for_two_checks_after_the_captured_layout_changes(monkeypatch):
+    tried = []
+    real = watcher_module.match_scales
+
+    def counting(frame, anchor, region, scales):
+        scales = list(scales)
+        tried.append(len(scales))
+        return real(frame, anchor, region, scales)
+
+    monkeypatch.setattr(watcher_module, "match_scales", counting)
+    big = [Frame(empty_desktop(2560, 1440), 0, 0)]
+    small = [Frame(empty_desktop(1920, 1080), 0, 0)]
+    w = Watcher(FakeSource([big, big, small, small, small, small]), [DAEVA], "full")
+    per_tick = []
+    for _ in range(6):
+        tried.clear()
+        w.tick()
+        per_tick.append(max(tried))
+    assert per_tick == [3, 3, ALL, ALL, 3, 3]
+
+
+def test_a_dialog_moved_to_a_screen_with_another_scale_is_found_on_the_first_check():
+    on_primary = [Frame(desktop_with_dialog(2560, 1440, 1100, 500, 1.25), 0, 0)]
+    on_second = [Frame(desktop_with_dialog(1920, 1080, 830, 400, 1.0), 0, 0)]
+    source = FakeSource([on_primary])
+    w = Watcher(source, [DAEVA], "full")
+    ticks_until(w, Appeared)
+    source.grabs = [on_second]
+    event = w.tick()[0]
+    assert isinstance(event, Updated) and event.detection.scale == 1.0

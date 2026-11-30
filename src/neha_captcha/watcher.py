@@ -17,6 +17,10 @@ SWEEP_PER_TICK = 3
 KNOWN_SCALES = 2
 SLOW_CHECK_S = 2.0
 STALLED_AFTER_S = 10.0
+# When a monitor leaves or returns, Windows moves its windows to another one,
+# usually drawn at another scale, a moment later. Every scale is tried for
+# this many checks after the captured layout changes.
+FULL_SWEEP_CHECKS = 2
 
 
 @dataclass(frozen=True, eq=False)
@@ -94,6 +98,7 @@ class Watcher:
         self._states = [_ProfileState(profile) for profile in profiles]
         self._capture_problem: str | None = None
         self._capturing: str | None = None
+        self._full_sweeps = 0
 
     def tick(self) -> list[Appeared | Updated | Missed | Gone]:
         started = self._clock()
@@ -125,6 +130,8 @@ class Watcher:
                 self._hand_over_lost(state.profile.name, [frame for frame, _ in frames])
             elif state.presence.present:
                 events.append(Updated(detection) if detection is not None else Missed(state.profile.name))
+        if self._full_sweeps:
+            self._full_sweeps -= 1
         finished = self._clock()
         self._phase = None
         if finished - started >= SLOW_CHECK_S:
@@ -169,6 +176,8 @@ class Watcher:
             capturing = "capturing nothing: no screen or window to capture"
         if capturing != self._capturing:
             self.log.info(capturing)
+            if self._capturing is not None:
+                self._full_sweeps = FULL_SWEEP_CHECKS
             self._capturing = capturing
 
     def _masked(self, frame: Frame) -> Frame:
@@ -193,7 +202,8 @@ class Watcher:
         if state.known:
             best, best_index = self._best(profile, frames, state.known)
         if best is None or best.score < profile.threshold:
-            swept, swept_index = self._best(profile, frames, state.next_sweep(self.sweep_per_tick))
+            count = len(SWEEP_ORDER) if self._full_sweeps else self.sweep_per_tick
+            swept, swept_index = self._best(profile, frames, state.next_sweep(count))
             if swept is not None and (best is None or swept.score > best.score):
                 best, best_index = swept, swept_index
             if best is not None and best.score >= profile.threshold:
