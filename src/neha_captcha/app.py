@@ -279,6 +279,7 @@ class App:
         self._sound_path = resources / "assets" / "alert.wav"
         self._hotkey = None
         self._running = False
+        self._stall_reported = False
 
         self.cfg: Config | None = None
         self.panel = None
@@ -477,6 +478,7 @@ class App:
                 self._last_external = foreground
             keep_running = self.pump.process()
             self._panel_rect = self.panel.screen_rect() if self.panel is not None else None
+            self._report_stall()
         except Exception:
             self.log.exception("event loop error")
         finally:
@@ -485,6 +487,13 @@ class App:
                 self.root.after(POLL_MS, self._drain)
             else:
                 self.root.quit()
+
+    def _report_stall(self) -> None:
+        # The watcher cannot log while it is stuck inside a capture call, so this thread says it once.
+        stuck = self.watcher.stalled(time.monotonic()) if self.watcher is not None else None
+        if stuck is not None and not self._stall_reported:
+            self.log.warning("no check has finished: stuck in %s", stuck)
+        self._stall_reported = stuck is not None
 
     def _run_tray(self) -> None:
         try:

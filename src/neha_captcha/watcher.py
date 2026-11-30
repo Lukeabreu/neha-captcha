@@ -1,4 +1,5 @@
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
@@ -10,6 +11,12 @@ from .detect import SWEEP_ORDER, Match, Presence, match_scales, refine, search_r
 from .profiles import Placement, Profile, Rect, place
 
 SWEEP_PER_TICK = 3
+# A dialog moves between monitors drawn at different scales (another DPI
+# setting, another resolution), so the last few scales it was seen at are
+# tried on every tick, ahead of the rotation.
+KNOWN_SCALES = 2
+SLOW_CHECK_S = 2.0
+STALLED_AFTER_S = 10.0
 
 
 @dataclass(frozen=True, eq=False)
@@ -48,8 +55,12 @@ class _ProfileState:
     def __init__(self, profile: Profile) -> None:
         self.profile = profile
         self.presence = Presence()
-        self.scale: float | None = None
+        self.known: list[float] = []
         self._cursor = 0
+
+    def remember(self, scale: float) -> None:
+        """Most recent first."""
+        self.known = [scale] + [other for other in self.known if other != scale][: KNOWN_SCALES - 1]
 
     def next_sweep(self, count: int) -> list[float]:
         scales = [SWEEP_ORDER[(self._cursor + step) % len(SWEEP_ORDER)] for step in range(count)]
@@ -67,9 +78,13 @@ class Watcher:
         log: logging.Logger | None = None,
         sweep_per_tick: int = SWEEP_PER_TICK,
         mask: Callable[[], Rect | None] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.source = source
         self.mask = mask
+        self._clock = clock
+        # Read from another thread by stalled(); a tuple so the pair is swapped in one step.
+        self._phase: tuple[str, float] | None = None
         self.search = search
         self.on_debug = on_debug
         self.log = log or logging.getLogger(__name__)
@@ -79,6 +94,8 @@ class Watcher:
         self._capturing: str | None = None
 
     def tick(self) -> list[Appeared | Updated | Missed | Gone]:
+        started = self._clock()
+        self._phase = ("capture", started)
         try:
             grabbed = self.source.grab()
             masked = [self._masked(frame) for frame in grabbed]
@@ -88,6 +105,8 @@ class Watcher:
             frames = []
         else:
             self._note_capture_working(grabbed)
+        captured = self._clock()
+        self._phase = ("detection", captured)
 
         events: list[Appeared | Updated | Missed | Gone] = []
         for state in self._states:
@@ -103,7 +122,20 @@ class Watcher:
                 events.append(Gone(state.profile.name))
             elif state.presence.present:
                 events.append(Updated(detection) if detection is not None else Missed(state.profile.name))
+        finished = self._clock()
+        self._phase = None
+        if finished - started >= SLOW_CHECK_S:
+            self.log.warning(
+                "slow check: capture %.1f s, detection %.1f s", captured - started, finished - captured
+            )
         return events
+
+    def stalled(self, now: float, after: float = STALLED_AFTER_S) -> str | None:
+        """What the current check has been stuck in, once it has run for `after` seconds. Safe from any thread."""
+        phase = self._phase
+        if phase is None or now - phase[1] < after:
+            return None
+        return f"{phase[0]} for {now - phase[1]:.0f} s"
 
     def _note_capture_problem(self, problem: str) -> None:
         # Once per streak: a locked workstation fails on every tick for hours.
@@ -147,8 +179,8 @@ class Watcher:
             return None
         profile = state.profile
         best, best_index = None, 0
-        if state.scale is not None:
-            best, best_index = self._best(profile, frames, [state.scale])
+        if state.known:
+            best, best_index = self._best(profile, frames, state.known)
         if best is None or best.score < profile.threshold:
             swept, swept_index = self._best(profile, frames, state.next_sweep(self.sweep_per_tick))
             if swept is not None and (best is None or swept.score > best.score):
@@ -156,13 +188,13 @@ class Watcher:
             if best is not None and best.score >= profile.threshold:
                 frame, gray = frames[best_index]
                 best = refine(gray, profile.anchor, self._region(gray), best)
-                state.scale = best.scale
 
         frame, _ = frames[best_index]
         if self.on_debug is not None:
             self.on_debug(profile.name, frame, best)
         if best is None or best.score < profile.threshold:
             return None
+        state.remember(best.scale)
 
         local = place(profile, best.x, best.y, best.scale).dialog
         height, width = frame.image.shape[:2]

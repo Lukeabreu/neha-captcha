@@ -286,3 +286,106 @@ def test_screen_source_can_be_closed_and_used_again():
     source.close()
     source.grab()
     assert len(made) == 2
+
+
+def ticks_until(watcher, kind, limit=12):
+    for count in range(1, limit + 1):
+        events = watcher.tick()
+        if events and isinstance(events[0], kind):
+            return count
+    raise AssertionError(f"no {kind.__name__} within {limit} ticks")
+
+
+def test_a_scale_seen_earlier_is_found_at_once_when_the_dialog_returns_to_it():
+    at_two = frames((700, 300, 2.0))[0]
+    at_point_seven = frames((700, 300, 0.7))[0]
+    source = FakeSource([at_two])
+    w = Watcher(source, [DAEVA], "full")
+    ticks_until(w, Appeared)
+
+    # The window moves to a monitor where the dialog is drawn smaller, found by the rotation.
+    source.grabs = [at_point_seven]
+    ticks_until(w, Updated)
+
+    # Back on the first monitor: the earlier scale is still known, so there is no miss at all.
+    source.grabs = [at_two]
+    event = w.tick()[0]
+    assert isinstance(event, Updated) and event.detection.scale == 2.0
+
+
+def test_only_the_two_most_recent_scales_are_kept(monkeypatch):
+    tried = []
+    real = watcher_module.match_scales
+
+    def counting(frame, anchor, region, scales):
+        scales = list(scales)
+        tried.append(scales)
+        return real(frame, anchor, region, scales)
+
+    source = FakeSource([frames((700, 300, 2.0))[0]])
+    w = Watcher(source, [DAEVA], "full")
+    ticks_until(w, Appeared)
+    for scale in (0.7, 1.4):
+        source.grabs = [frames((700, 300, scale))[0]]
+        ticks_until(w, Updated)
+
+    monkeypatch.setattr(watcher_module, "match_scales", counting)
+    source.grabs = [frames(None)[0]]
+    w.tick()
+    assert tried[0] == [1.4, 0.7] and len(tried[1]) == 3
+
+
+class Clock:
+    def __init__(self):
+        self.now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
+class SlowSource:
+    """A capture that takes `seconds` of fake time and lets the test look at the watcher meanwhile."""
+
+    def __init__(self, clock, seconds, during=lambda: None):
+        self.clock = clock
+        self.seconds = seconds
+        self.during = during
+
+    def grab(self):
+        self.clock.now += self.seconds
+        self.during()
+        return [Frame(empty_desktop(), 0, 0)]
+
+
+def test_a_slow_check_is_logged_with_where_the_time_went(caplog):
+    clock = Clock()
+    w = Watcher(SlowSource(clock, 4.5), [DAEVA], "full", log=logging.getLogger("test"), clock=clock)
+    w.tick()
+    assert "slow check: capture 4.5 s" in caplog.text
+
+
+def test_a_normal_check_is_not_reported_as_slow(caplog):
+    clock = Clock()
+    w = Watcher(SlowSource(clock, 0.2), [DAEVA], "full", log=logging.getLogger("test"), clock=clock)
+    w.tick()
+    assert "slow check" not in caplog.text
+
+
+def test_a_check_stuck_in_capture_can_be_seen_from_outside():
+    clock = Clock()
+    seen = []
+    w = Watcher(None, [DAEVA], "full", clock=clock)
+    w.source = SlowSource(clock, 30.0, during=lambda: seen.append(w.stalled(clock.now)))
+    assert w.stalled(clock.now) is None
+    w.tick()
+    assert seen == ["capture for 30 s"]
+    assert w.stalled(clock.now) is None
+
+
+def test_a_check_is_not_stalled_before_the_limit():
+    clock = Clock()
+    seen = []
+    w = Watcher(None, [DAEVA], "full", clock=clock)
+    w.source = SlowSource(clock, 9.0, during=lambda: seen.append(w.stalled(clock.now)))
+    w.tick()
+    assert seen == [None]

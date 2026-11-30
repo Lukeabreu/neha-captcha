@@ -94,7 +94,8 @@ enabled profile, runs grayscale template matching of the anchor (both sides
 lightly blurred, which keeps scores stable across scales). Scales run from
 0.5x to 2.5x in steps of 0.1. A full sweep of a 4K monitor costs about 0.7 s,
 too much to repeat every tick in the background, so each tick checks the
-remembered scale plus three more in rotation: the whole range is covered
+two most recent scales the dialog was seen at (a window moved to another
+monitor is often drawn at another scale) plus three more in rotation: the whole range is covered
 every 7 ticks (3.5 s at the default interval), and once a scale has matched,
 a tick costs a few milliseconds. A match gives the anchor position and scale,
 and every profile rectangle is mapped to screen coordinates from those.
@@ -268,7 +269,10 @@ watcher and hotkey. Tk, the tray icon and the threads keep running.
 
 The watcher logs what it is capturing (how many areas, their sizes and
 origins) whenever that changes, a capture error once per streak, and the
-recovery. A monitor that is unplugged, powered off or switched to another
+recovery. A check that takes two seconds or more is logged with how long
+capture and detection each took, and a check that has not finished after ten
+seconds is reported from the window thread, since a watcher stuck inside a
+capture call cannot log. A monitor that is unplugged, powered off or switched to another
 input changes the desktop, and these lines are how that shows up in the log.
 
 ### Update check
