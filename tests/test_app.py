@@ -8,7 +8,7 @@ import numpy as np
 from helpers import FakeSource, desktop_with_dialog, empty_desktop
 
 from neha_captcha.app import ActionPump, build_watcher, main, select_profiles, selfcheck
-from neha_captcha.capture import Frame, ScreenSource, WindowSource
+from neha_captcha.capture import Frame, GuardedSource, ScreenSource, WindowSource
 from neha_captcha.config import Config
 from neha_captcha.debug import save_debug_frame
 from neha_captcha.detect import Match
@@ -66,10 +66,13 @@ def test_no_debug_sink_by_default(tmp_path):
 
 def test_capture_setting_picks_the_source():
     log = logging.getLogger("t")
-    assert isinstance(build_watcher(Config(), [DAEVA], None, log).source, ScreenSource)
+    screen = build_watcher(Config(), [DAEVA], None, log).source
+    assert isinstance(screen, GuardedSource) and isinstance(screen.make_source(), ScreenSource)
     finder = (lambda title: 0, lambda hwnd: None)
     w = build_watcher(Config(capture="window", window_title="game"), [DAEVA], None, log, window_api=finder)
-    assert isinstance(w.source, WindowSource) and w.source.title == "game" and w.search == "center"
+    inner = w.source.make_source()
+    assert isinstance(w.source, GuardedSource) and isinstance(inner, WindowSource)
+    assert inner.title == "game" and w.search == "center"
 
 
 def test_alert_wav_is_bundled():
@@ -166,7 +169,7 @@ def test_version_is_the_same_everywhere():
     import neha_captcha
 
     project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
-    assert project["version"] == neha_captcha.__version__ == "0.3.1"
+    assert project["version"] == neha_captcha.__version__ == "0.3.2"
 
 
 def test_check_update_now_logs_a_newer_release(tmp_path):
@@ -217,3 +220,31 @@ def test_pump_uses_the_controller_it_currently_has():
     actions.put(("hotkey", None))
     pump.process()
     assert first.seen == [] and second.seen == [("hotkey",)]
+
+
+def test_crash_reporting_writes_python_errors_from_any_thread_to_the_log(tmp_path):
+    import threading
+
+    from neha_captcha.app import close_logging, install_crash_reporting, setup_logging
+
+    log = setup_logging(tmp_path)
+    previous = threading.excepthook
+    try:
+        crash_file = install_crash_reporting(tmp_path, log)
+
+        def boom():
+            raise RuntimeError("thread exploded")
+
+        thread = threading.Thread(target=boom, name="doomed")
+        thread.start()
+        thread.join()
+    finally:
+        threading.excepthook = previous
+        import faulthandler
+
+        faulthandler.disable()
+        crash_file.close()
+        close_logging(log)
+    text = (tmp_path / "neha-captcha.log").read_text()
+    assert "thread exploded" in text and "doomed" in text
+    assert (tmp_path / "neha-captcha-crash.log").exists()

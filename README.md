@@ -264,9 +264,12 @@ input or power down, and replaces the desktop with a small stand-in. The log rec
 for `capturing ...` lines, which are written whenever the captured area changes, for example
 from `2560x1440 at 0,0` to `1024x768 at 0,0`. A window on the lost monitor is moved to another
 one, often at another scale; the last two scales a dialog was seen at are tried on every check,
-so it is found again at once when it has been there before. If capturing itself hangs while the
-monitor is away, the log says `no check has finished: stuck in capture for N s`, and
-`slow check: capture N s` once it returns. Things to try, one at a time:
+so it is found again at once when it has been there before. Windows can also hold a screen
+read for seconds, or for good, while a monitor is away. A read that does not come back within
+three seconds is given up on (`capture failed: capture did not return within 3 s`), the screen
+grabber is replaced (`capture has not returned, replacing the screen grabber`) and the app keeps
+checking; `capture is working again` marks the recovery. If every replacement hangs too, nothing
+can be detected until the monitor is back, and the log shows it. Things to try, one at a time:
 `capture = "window"` with `window_title`, which does not depend on the desktop's size; a monitor
 option that keeps the DisplayPort link alive while on another input (often called *DP hot-plug
 detection* or *deep sleep*); or an HDMI connection or a display emulator plug. With
@@ -313,6 +316,7 @@ Everything is next to the exe:
 | --- | --- |
 | `config.toml` | Settings |
 | `neha-captcha.log` | Detection and relay events, rotated at 1 MB (the typed answer is never logged) |
+| `neha-captcha-crash.log` | Written only if the app dies inside native code; empty otherwise |
 | `profiles/` | Your own profiles (optional) |
 | `debug/` | Last frame per profile, only with `debug = true` |
 

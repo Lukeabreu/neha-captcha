@@ -275,6 +275,20 @@ seconds is reported from the window thread, since a watcher stuck inside a
 capture call cannot log. A monitor that is unplugged, powered off or switched to another
 input changes the desktop, and these lines are how that shows up in the log.
 
+### Capture that never returns
+
+Windows can hold a screen read for seconds, or indefinitely, while a monitor
+is switched to another input, unplugged or powered off (measured: 4.3 s and
+4.5 s around a five-second switch, and one session that went silent for 22
+minutes). Each capture therefore runs on a worker thread with a three-second
+limit. A worker still stuck at the next check is left behind, since the call
+cannot be interrupted, and a new grabber is made on a new thread; at most
+three are left behind at a time and each closes its grabber when it finally
+returns. The watcher keeps ticking and logging throughout.
+
+A windowed exe dies silently, so `faulthandler` writes a native crash to
+`neha-captcha-crash.log` and Python errors on any thread go to the log.
+
 ### Update check
 
 Twenty seconds after start and every six hours the app looks up the newest

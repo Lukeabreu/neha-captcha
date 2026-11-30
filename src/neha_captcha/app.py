@@ -1,3 +1,4 @@
+import faulthandler
 import logging
 import os
 import queue
@@ -11,7 +12,7 @@ from pathlib import Path
 import cv2
 
 from . import __version__
-from .capture import Frame, ScreenSource, WindowSource
+from .capture import Frame, GuardedSource, ScreenSource, WindowSource
 from .config import Config, load_config, save_config
 from .controller import Controller
 from .debug import save_debug_frame
@@ -26,6 +27,7 @@ from .watcher import Watcher
 APP_NAME = "neha-captcha"
 LOG_NAME = f"{APP_NAME}.log"
 POLL_MS = 50
+CRASH_LOG_NAME = f"{APP_NAME}-crash.log"
 
 
 def setup_logging(directory: Path) -> logging.Logger:
@@ -35,6 +37,28 @@ def setup_logging(directory: Path) -> logging.Logger:
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     log.addHandler(handler)
     return log
+
+
+def install_crash_reporting(directory: Path, log: logging.Logger):
+    """Leaves a trace when the process dies or a thread fails, which a windowed exe otherwise does silently.
+
+    A crash inside native code (a graphics call, for one) is written by
+    faulthandler to its own file; a Python error on any thread goes to the log.
+    Returns the crash file, which has to stay open for as long as the process runs.
+    """
+    crash_file = open(directory / CRASH_LOG_NAME, "a", encoding="utf-8")
+    faulthandler.enable(file=crash_file, all_threads=True)
+
+    def thread_failed(args: threading.ExceptHookArgs) -> None:
+        name = args.thread.name if args.thread is not None else "unknown"
+        log.error("thread %s failed", name, exc_info=(args.exc_type, args.exc_value, args.exc_traceback))
+
+    def main_failed(exc_type, exc_value, traceback) -> None:
+        log.error("unhandled error", exc_info=(exc_type, exc_value, traceback))
+
+    threading.excepthook = thread_failed
+    sys.excepthook = main_failed
+    return crash_file
 
 
 def close_logging(log: logging.Logger) -> None:
@@ -121,9 +145,14 @@ def build_watcher(
             from .win32.windows import capture_window, find_window_by_title
 
             window_api = (find_window_by_title, capture_window)
-        source = WindowSource(cfg.window_title, *window_api, log=log)
+        def make_source():
+            return WindowSource(cfg.window_title, *window_api, log=log)
     else:
-        source = ScreenSource(layout=layout)
+        def make_source():
+            return ScreenSource(layout=layout)
+
+    # Guarded: a screen read can hang while a monitor is switched away, and must not take the watcher with it.
+    source = GuardedSource(make_source, log=log)
 
     by_name = {profile.name: profile for profile in profiles}
 
@@ -231,6 +260,7 @@ def _run() -> int:
         return 0
     base = app_dir()
     log = setup_logging(base)
+    crash_file = install_crash_reporting(base, log)
     try:
         cfg, warnings = load_config(base / "config.toml")
         for warning in warnings:
@@ -244,6 +274,8 @@ def _run() -> int:
     finally:
         log.info("stopped")
         close_logging(log)
+        faulthandler.disable()
+        crash_file.close()
     return 0
 
 
