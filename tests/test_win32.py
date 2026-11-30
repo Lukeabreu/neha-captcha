@@ -1,0 +1,170 @@
+import sys
+import threading
+import time
+
+import pytest
+
+if sys.platform != "win32":
+    pytest.skip("Windows only", allow_module_level=True)
+
+import tkinter as tk
+
+from neha_captcha.capture import ScreenSource
+from neha_captcha.config import Config
+from neha_captcha.keys import parse_hotkey
+from neha_captcha.panel import Panel
+from neha_captcha.profiles import Placement, Point, Rect
+from neha_captcha.relay import RelayResult, relay_answer
+from neha_captcha.win32.clipboard import Clipboard
+from neha_captcha.win32.hotkey import HotkeyThread
+from neha_captcha.win32.input import Input, send_input_available
+from neha_captcha.win32.windows import (
+    Windows,
+    capture_window,
+    find_window_by_title,
+    set_dpi_aware,
+    show_no_activate,
+    single_instance,
+    virtual_desktop,
+)
+
+pytestmark = pytest.mark.win32
+
+set_dpi_aware()
+
+
+def pump(root, seconds):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        root.update()
+        time.sleep(0.01)
+
+
+@pytest.fixture(scope="session")
+def real_input():
+    if not send_input_available():
+        pytest.skip("SendInput is not available in this session")
+
+
+def test_clipboard_round_trip():
+    clipboard = Clipboard()
+    clipboard.set_text("olá ✓")
+    assert clipboard.get_text() == "olá ✓"
+    clipboard.clear()
+    assert clipboard.get_text() is None
+
+
+def test_windows_basics():
+    windows = Windows()
+    assert isinstance(windows.foreground(), int) and isinstance(windows.self_elevated(), bool)
+    _, _, width, height = virtual_desktop()
+    assert width > 0 and height > 0
+
+
+def test_single_instance_refuses_the_second_holder():
+    assert single_instance("neha-captcha-test") is True
+    assert single_instance("neha-captcha-test") is False
+
+
+def test_screen_source_returns_a_frame():
+    frames = ScreenSource().grab()
+    assert frames and frames[0].image.ndim == 3 and frames[0].image.shape[2] == 3
+
+
+def test_capture_window_returns_the_window_pixels(tk_root):
+    top = tk.Toplevel(tk_root, bg="#ff0000")
+    top.title("neha-captcha-test-red")
+    top.geometry("300x200+120+120")
+    pump(tk_root, 0.5)
+    hwnd = find_window_by_title("NEHA-captcha-test-red")
+    assert hwnd
+    frame = capture_window(hwnd)
+    assert frame is not None and frame.image.shape[0] >= 200 and frame.image.shape[1] >= 300
+    blue, green, red = frame.image[frame.image.shape[0] // 2, frame.image.shape[1] // 2]
+    assert red > 200 and green < 60 and blue < 60
+    assert Windows().is_elevated(hwnd) == Windows().self_elevated()
+
+
+def test_find_window_by_title_misses_cleanly():
+    assert find_window_by_title("no-such-window-neha-captcha") == 0
+    assert find_window_by_title("") == 0
+
+
+def test_window_at_resolves_to_the_top_level_window(tk_root):
+    top = tk.Toplevel(tk_root)
+    top.title("neha-captcha-test-at")
+    top.geometry("300x200+150+150")
+    top.attributes("-topmost", True)
+    tk.Entry(top).pack(padx=20, pady=40, fill="x")
+    pump(tk_root, 0.5)
+    hwnd = find_window_by_title("neha-captcha-test-at")
+    assert Windows().window_at(top.winfo_rootx() + 150, top.winfo_rooty() + 60) == hwnd
+
+
+def test_panel_show_does_not_take_the_foreground(tk_root):
+    other = tk.Toplevel(tk_root)
+    other.geometry("300x100+100+100")
+    other.focus_force()
+    pump(tk_root, 0.5)
+    before = Windows().foreground()
+    panel = Panel(tk_root, "paste", lambda a: None, lambda: None, lambda: None, show_no_activate=show_no_activate)
+    panel.show("daeva")
+    pump(tk_root, 0.5)
+    assert Windows().foreground() == before
+    assert panel.window.attributes("-topmost")
+
+
+@pytest.mark.parametrize(
+    "cfg",
+    [
+        Config(submit="none"),
+        Config(relay="type", submit="none"),
+        Config(relay="type", typing="unicode", submit="none"),
+        Config(submit="enter"),
+    ],
+    ids=["paste", "type-scancode", "type-unicode", "paste-enter"],
+)
+def test_relay_lands_in_a_real_text_field(tk_root, real_input, cfg):
+    submitted = []
+    top = tk.Toplevel(tk_root)
+    top.title("neha-captcha-test-target")
+    top.geometry("400x120+200+200")
+    top.attributes("-topmost", True)
+    entry = tk.Entry(top, font=("Consolas", 16))
+    entry.pack(padx=20, pady=40, fill="x")
+    entry.insert(0, "stale")
+    entry.bind("<Control-a>", lambda event: (entry.select_range(0, "end"), "break")[1])
+    entry.bind("<Return>", lambda event: submitted.append(entry.get()))
+    pump(tk_root, 0.5)
+
+    x = entry.winfo_rootx() + entry.winfo_width() // 2
+    y = entry.winfo_rooty() + entry.winfo_height() // 2
+    placement = Placement(Rect(0, 0, 1, 1), Point(x, y), Point(x, y))
+    clipboard = Clipboard()
+    clipboard.set_text("kept")
+    outcome = []
+
+    def run():
+        try:
+            outcome.append(relay_answer("jrvlv", placement, cfg, Input(30), Windows(), clipboard))
+        except Exception as error:
+            outcome.append(error)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    while thread.is_alive():
+        tk_root.update()
+        time.sleep(0.01)
+    pump(tk_root, 0.3)
+
+    assert outcome == [RelayResult.SENT]
+    assert entry.get() == "jrvlv"
+    assert clipboard.get_text() == "kept"
+    assert submitted == (["jrvlv"] if cfg.submit == "enter" else [])
+
+
+def test_hotkey_thread_registers_and_stops():
+    thread = HotkeyThread(*parse_hotkey("ctrl+alt+f11"), lambda: None)
+    thread.start()
+    assert thread.registered
+    thread.stop()
