@@ -28,6 +28,7 @@
 - [How it works](#how-it-works)
 - [Quick start](#quick-start)
 - [The panel](#the-panel)
+- [Trying it without the real dialog](#trying-it-without-the-real-dialog)
 - [Relay modes](#relay-modes)
 - [Configuration](#configuration)
 - [Profiles](#profiles)
@@ -117,6 +118,26 @@ input sent from a normal process to an elevated one, and the panel will say so.
 | Footer | Running version, and a link when a newer one exists |
 
 The tray icon has **Pause / Resume**, **Open config**, **Open log** and **Quit**.
+
+## Trying it without the real dialog
+
+Detection works on whatever is on screen, so a picture or a video of the dialog is enough to see
+the alert and the panel. To try the whole loop, relay included, use the test page:
+
+1. Start `neha-captcha.exe`.
+2. Save [`tools/test-dialog.html`](tools/test-dialog.html) and open it in a browser, maximised.
+   It shows the reference dialog with a real text field and a real Confirm button where the
+   profile expects them.
+3. Within a few seconds the alert plays and the panel appears. Type anything and press Enter.
+   The bottom bar of the page reads `received #1 (confirm click): "..."` when the answer landed.
+
+On the page, **Size** redraws the dialog at another scale, **Hide** makes the panel go away
+after about a second and a half, and **Hide now, show in 8 s** gives you time to switch to
+another window first. With `capture = "screen"` the page has to stay visible (a second monitor,
+or side by side); to test with the browser covered, set `capture = "window"` and
+`window_title = "neha-captcha test dialog"`.
+
+`scripts/make_test_page.py` regenerates the page from the profile.
 
 ## Relay modes
 

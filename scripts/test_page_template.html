@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>neha-captcha test dialog</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg: #000000; --panel: #1f2023; --panel-2: #2a2b2f; --fg: #f4f4f5; --muted: #a1a1aa;
+          --border: #2e2f33; --brand: #8b7bff; --hot: #f5c542; --ok: #22c55e; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--fg); font: 14px/1.45 "Segoe UI", -apple-system, sans-serif;
+         display: flex; flex-direction: column; }
+  .stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+  .dialog { position: relative; width: 250px; height: 270px; transform-origin: center; }
+  .dialog.hidden { visibility: hidden; }
+  .dialog img { display: block; width: 250px; height: 270px; }
+  .dialog input { position: absolute; left: {{INPUT_LEFT}}px; top: {{INPUT_TOP}}px; width: 176px; height: 24px;
+                  background: #17191d; color: #f4f4f5; border: 1px solid #3a3d44; border-radius: 2px;
+                  font: 12px "Segoe UI", sans-serif; padding: 0 6px; outline: none; }
+  .dialog input:focus { border-color: var(--brand); }
+  .dialog button { position: absolute; left: {{CONFIRM_LEFT}}px; top: {{CONFIRM_TOP}}px; width: 130px; height: 22px;
+                   background: #2b2f36; color: #d7dae0; border: 1px solid #454952; border-radius: 2px;
+                   font: 12px "Segoe UI", sans-serif; cursor: pointer; }
+  .dialog button:active { background: var(--brand); color: #fff; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 20px;
+         background: var(--panel); border-top: 1px solid var(--border); }
+  .bar button, .bar select { font: inherit; color: inherit; background: var(--panel-2); border: 1px solid var(--border);
+                             border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  .bar button.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+  .eyebrow { text-transform: uppercase; letter-spacing: .12em; font-size: 11px; font-weight: 600; color: var(--muted); }
+  #result { margin-left: auto; font-weight: 600; }
+  #result.got { color: var(--ok); }
+  #countdown { color: var(--hot); min-width: 8ch; }
+</style>
+</head>
+<body>
+  <div class="stage">
+    <div class="dialog" id="dialog">
+      <img alt="" src="data:image/png;base64,{{IMAGE}}">
+      <input id="answer" autocomplete="off" spellcheck="false">
+      <button id="confirm" type="button">Confirm</button>
+    </div>
+  </div>
+  <div class="bar">
+    <span class="eyebrow">Test dialog</span>
+    <button id="toggle" type="button">Hide</button>
+    <button id="later" type="button" class="primary">Hide now, show in 8 s</button>
+    <label>Size
+      <select id="scale">
+        <option value="0.75">0.75x</option>
+        <option value="1" selected>1x</option>
+        <option value="1.5">1.5x</option>
+        <option value="2">2x</option>
+      </select>
+    </label>
+    <span id="countdown"></span>
+    <span id="result">nothing received yet</span>
+  </div>
+<script>
+  const dialog = document.getElementById('dialog');
+  const answer = document.getElementById('answer');
+  const result = document.getElementById('result');
+  const toggle = document.getElementById('toggle');
+  const countdown = document.getElementById('countdown');
+  let received = 0;
+
+  function show(visible) {
+    dialog.classList.toggle('hidden', !visible);
+    toggle.textContent = visible ? 'Hide' : 'Show';
+  }
+  function submit(how) {
+    received += 1;
+    result.textContent = 'received #' + received + ' (' + how + '): "' + answer.value + '"';
+    result.classList.add('got');
+    answer.value = '';
+  }
+  document.getElementById('confirm').addEventListener('click', () => submit('confirm click'));
+  answer.addEventListener('keydown', (event) => { if (event.key === 'Enter') submit('enter'); });
+  toggle.addEventListener('click', () => show(dialog.classList.contains('hidden')));
+  document.getElementById('scale').addEventListener('change', (event) => {
+    dialog.style.transform = 'scale(' + event.target.value + ')';
+  });
+  document.getElementById('later').addEventListener('click', () => {
+    show(false);
+    let left = 8;
+    countdown.textContent = 'in ' + left + ' s';
+    const timer = setInterval(() => {
+      left -= 1;
+      countdown.textContent = left > 0 ? 'in ' + left + ' s' : '';
+      if (left <= 0) { clearInterval(timer); show(true); }
+    }, 1000);
+  });
+
+  // #scale=1.5 presets the size; #probe=x,y,x,y reports which element sits at each point (for automated checks).
+  const params = new URLSearchParams(location.hash.slice(1));
+  if (params.get('scale')) {
+    document.getElementById('scale').value = params.get('scale');
+    dialog.style.transform = 'scale(' + params.get('scale') + ')';
+  }
+  if (params.get('probe')) {
+    const n = params.get('probe').split(',').map(Number);
+    const at = (x, y) => (document.elementFromPoint(x, y) || {}).id || 'none';
+    document.body.dataset.probe = at(n[0], n[1]) + ',' + at(n[2], n[3]);
+  }
+</script>
+</body>
+</html>
