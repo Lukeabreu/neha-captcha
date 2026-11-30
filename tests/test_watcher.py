@@ -2,7 +2,7 @@ import logging
 from pathlib import Path
 
 import numpy as np
-from helpers import desktop_with_dialog, empty_desktop
+from helpers import FakeSource, desktop_with_dialog, empty_desktop
 
 import neha_captcha.watcher as watcher_module
 from neha_captcha.capture import Frame, WindowSource
@@ -12,19 +12,6 @@ from neha_captcha.watcher import Appeared, Gone, Updated, Watcher
 
 DAEVA = load_profile(Path("profiles/daeva"))
 ALL = len(SCALES)
-
-
-class FakeSource:
-    """Hands out one prepared grab per call and repeats the last one."""
-
-    def __init__(self, grabs):
-        self.grabs = list(grabs)
-
-    def grab(self):
-        item = self.grabs.pop(0) if len(self.grabs) > 1 else self.grabs[0]
-        if isinstance(item, Exception):
-            raise item
-        return item
 
 
 def frames(*specs):

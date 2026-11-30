@@ -22,3 +22,16 @@ def empty_desktop(width: int = 1920, height: int = 1080) -> np.ndarray:
 
 def gray(image: np.ndarray) -> np.ndarray:
     return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+
+
+class FakeSource:
+    """Hands out one prepared grab per call and repeats the last one."""
+
+    def __init__(self, grabs):
+        self.grabs = list(grabs)
+
+    def grab(self):
+        item = self.grabs.pop(0) if len(self.grabs) > 1 else self.grabs[0]
+        if isinstance(item, Exception):
+            raise item
+        return item

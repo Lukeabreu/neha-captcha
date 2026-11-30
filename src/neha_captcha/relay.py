@@ -57,7 +57,9 @@ def relay_answer(
     win: WindowBackend,
     clip: ClipboardBackend,
     sleep: Callable[[float], None] = time.sleep,
+    restore_to: int | None = None,
 ) -> RelayResult:
+    """`restore_to` names the window that gets focus back; by default the one that had it."""
     target = win.window_at(placement.input.x, placement.input.y)
     if not target:
         return RelayResult.NO_WINDOW
@@ -93,8 +95,9 @@ def relay_answer(
             sleep(delay)
     finally:
         inp.set_cursor_pos(*cursor)
-        if previous and previous != target:
-            win.set_foreground(previous)
+        back_to = restore_to or previous
+        if back_to and back_to != target:
+            win.set_foreground(back_to)
     return RelayResult.SENT
 
 

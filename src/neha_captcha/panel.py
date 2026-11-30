@@ -84,7 +84,7 @@ class Panel:
         self._place()
         self.window.deiconify()
         if self._show_no_activate is not None:
-            self._show_no_activate(self._hwnd())
+            self._show_no_activate(self.hwnd())
         self.visible = True
 
     def hide(self) -> None:
@@ -121,5 +121,5 @@ class Panel:
         x = self.window.winfo_screenwidth() - self.window.winfo_reqwidth() - MARGIN
         self.window.geometry(f"+{max(x, 0)}+{MARGIN}")
 
-    def _hwnd(self) -> int:
+    def hwnd(self) -> int:
         return int(self.window.wm_frame(), 16)

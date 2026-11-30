@@ -149,3 +149,9 @@ def test_focus_target_only_changes_foreground():
 def test_focus_target_reports_failure():
     assert focus_target(PL, FakeWindows([], target=0)) is RelayResult.NO_WINDOW
     assert focus_target(PL, FakeWindows([], focus_works=False)) is RelayResult.NOT_FOCUSED
+
+
+def test_focus_goes_back_to_the_window_named_by_restore_to():
+    rig = Rig()
+    relay_answer("jrvlv", PL, Config(), rig.inp, rig.win, rig.clip, sleep=lambda s: None, restore_to=42)
+    assert rig.actions[-1] == ("set_foreground", 42)

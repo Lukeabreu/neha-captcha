@@ -43,7 +43,8 @@ relay = "paste"
 # After the answer is entered: "click" (the confirm button), "enter" or "none".
 submit = "click"
 
-# Only for relay = "type": "scancode" or "unicode".
+# Only for relay = "type": "scancode" (key positions of a US keyboard) or
+# "unicode" (the characters themselves, for other layouts and ordinary apps).
 typing = "scancode"
 
 # Pause between each click and key, in milliseconds.
