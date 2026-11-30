@@ -7,3 +7,4 @@ dist/
 *.spec
 debug/
 neha-captcha.log
+config.toml
