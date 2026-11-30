@@ -1,0 +1,280 @@
+import logging
+
+import numpy as np
+import pytest
+
+from neha_captcha.alert import AlertTimer
+from neha_captcha.config import Config
+from neha_captcha.controller import Controller
+from neha_captcha.profiles import Placement, Point, Rect
+from neha_captcha.relay import RelayResult
+from neha_captcha.watcher import Appeared, Detection, Gone, Updated
+
+PL = Placement(Rect(0, 0, 10, 10), Point(100, 153), Point(125, 248))
+
+
+def det(name="daeva"):
+    return Detection(name, PL, np.zeros((186, 234, 3), np.uint8), 0.99, 1.0)
+
+
+class FakePanel:
+    def __init__(self):
+        self.calls = []
+        self.visible = False
+
+    def show(self, title):
+        self.calls.append(("show", title))
+        self.visible = True
+
+    def hide(self):
+        self.calls.append(("hide",))
+        self.visible = False
+
+    def update_image(self, bgr):
+        self.calls.append(("update_image", bgr.shape))
+
+    def focus_entry(self):
+        self.calls.append(("focus_entry",))
+
+    def clear(self):
+        self.calls.append(("clear",))
+
+    def set_message(self, text):
+        self.calls.append(("set_message", text))
+
+    def count(self, name):
+        return sum(1 for call in self.calls if call[0] == name)
+
+
+class Rig:
+    def __init__(self, cfg=Config(), result=RelayResult.SENT):
+        self.panel = FakePanel()
+        self.sounds = 0
+        self.relayed = []
+        self.focused = []
+        self.now = 0.0
+        self.result = result
+        self.c = Controller(
+            cfg,
+            self.panel,
+            play_sound=self._sound,
+            relay=self._relay,
+            focus=self._focus,
+            clock=lambda: self.now,
+            log=logging.getLogger("test"),
+        )
+
+    def _sound(self):
+        self.sounds += 1
+
+    def _relay(self, answer, placement):
+        self.relayed.append((answer, placement))
+        return self.result
+
+    def _focus(self, placement):
+        self.focused.append(placement)
+        return self.result
+
+
+def test_alert_timer():
+    t = AlertTimer(10)
+    assert t.appeared(0.0) is True
+    assert t.due(9.9) is False and t.due(10.0) is True and t.due(10.1) is False and t.due(20.0) is True
+    t.answered()
+    assert t.due(99.0) is False
+    t.gone()
+    assert t.appeared(100.0) is True and t.due(110.0) is True
+
+
+def test_alert_timer_zero_never_repeats():
+    t = AlertTimer(0)
+    assert t.appeared(0.0) is True and t.due(1000.0) is False
+
+
+def test_appear_plays_sound_and_shows_panel_with_image():
+    rig = Rig()
+    rig.c.handle([Appeared(det())])
+    assert rig.sounds == 1 and rig.panel.visible
+    assert ("show", "daeva") in rig.panel.calls and ("update_image", (186, 234, 3)) in rig.panel.calls
+
+
+def test_update_refreshes_image_without_replaying_sound():
+    rig = Rig()
+    rig.c.handle([Appeared(det())])
+    rig.c.handle([Updated(det())])
+    assert rig.sounds == 1 and rig.panel.count("update_image") == 2 and rig.panel.count("show") == 1
+
+
+def test_sound_repeats_every_ten_seconds_until_answered():
+    rig = Rig()
+    rig.c.handle([Appeared(det())])
+    rig.now = 9.9
+    rig.c.handle([Updated(det())])
+    assert rig.sounds == 1
+    rig.now = 10.0
+    rig.c.handle([Updated(det())])
+    assert rig.sounds == 2
+    rig.c.submit("jrvlv")
+    rig.now = 25.0
+    rig.c.handle([Updated(det())])
+    assert rig.sounds == 2
+
+
+def test_gone_hides_and_clears():
+    rig = Rig()
+    rig.c.handle([Appeared(det())])
+    rig.c.handle([Gone("daeva")])
+    assert not rig.panel.visible and rig.panel.calls[-2:] == [("hide",), ("clear",)]
+
+
+def test_submit_relays_and_clears_field():
+    rig = Rig()
+    rig.c.handle([Appeared(det())])
+    rig.c.submit("jrvlv")
+    assert rig.relayed == [("jrvlv", PL)] and rig.panel.calls[-1] == ("clear",) and rig.panel.visible
+
+
+def test_submit_trims_whitespace():
+    rig = Rig()
+    rig.c.handle([Appeared(det())])
+    rig.c.submit("  jrvlv \n")
+    assert rig.relayed == [("jrvlv", PL)]
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_submit_with_blank_answer_does_nothing(blank):
+    rig = Rig()
+    rig.c.handle([Appeared(det())])
+    rig.c.submit(blank)
+    assert rig.relayed == []
+
+
+def test_submit_after_the_dialog_is_gone_sends_nothing():
+    rig = Rig()
+    rig.c.handle([Appeared(det())])
+    rig.c.handle([Gone("daeva")])
+    rig.c.submit("jrvlv")
+    assert rig.relayed == [] and not rig.panel.visible
+
+
+def test_submit_uses_the_latest_placement():
+    moved = Detection("daeva", Placement(Rect(5, 5, 10, 10), Point(300, 400), Point(310, 500)), det().crop, 0.99, 1.0)
+    rig = Rig()
+    rig.c.handle([Appeared(det())])
+    rig.c.handle([Updated(moved)])
+    rig.c.submit("jrvlv")
+    assert rig.relayed[0][1].input == Point(300, 400)
+
+
+@pytest.mark.parametrize(
+    "result,message",
+    [
+        (RelayResult.NEEDS_ADMIN, "run neha-captcha as administrator"),
+        (RelayResult.NO_WINDOW, "could not focus the window"),
+        (RelayResult.NOT_FOCUSED, "could not focus the window"),
+    ],
+)
+def test_relay_failure_shows_message_and_keeps_answer(result, message):
+    rig = Rig(result=result)
+    rig.c.handle([Appeared(det())])
+    before = rig.panel.count("clear")
+    rig.c.submit("jrvlv")
+    assert ("set_message", message) in rig.panel.calls and rig.panel.count("clear") == before
+
+
+def test_relay_exception_shows_message_and_does_not_escape():
+    rig = Rig()
+    rig.c.handle([Appeared(det())])
+
+    def boom(answer, placement):
+        raise OSError("SendInput failed")
+
+    rig.c._relay = boom
+    rig.c.submit("jrvlv")
+    assert ("set_message", "could not send the answer, see the log") in rig.panel.calls
+
+
+def test_failed_relay_keeps_the_sound_repeating():
+    rig = Rig(result=RelayResult.NOT_FOCUSED)
+    rig.c.handle([Appeared(det())])
+    rig.c.submit("jrvlv")
+    rig.now = 10.0
+    rig.c.handle([Updated(det())])
+    assert rig.sounds == 2
+
+
+def test_dismiss_hides_until_next_appearance():
+    rig = Rig()
+    rig.c.handle([Appeared(det())])
+    rig.c.dismiss()
+    rig.now = 30.0
+    rig.c.handle([Updated(det())])
+    assert not rig.panel.visible and rig.sounds == 1
+    rig.c.handle([Gone("daeva")])
+    rig.c.handle([Appeared(det())])
+    assert rig.panel.visible and rig.sounds == 2
+
+
+def test_hotkey_focuses_entry():
+    rig = Rig()
+    rig.c.handle([Appeared(det())])
+    rig.c.hotkey()
+    assert rig.panel.calls[-1] == ("focus_entry",)
+
+
+def test_hotkey_reopens_a_dismissed_panel():
+    rig = Rig()
+    rig.c.handle([Appeared(det())])
+    rig.c.dismiss()
+    rig.c.hotkey()
+    assert rig.panel.visible and rig.panel.calls[-1] == ("focus_entry",)
+
+
+def test_hotkey_in_focus_mode_goes_to_the_window():
+    rig = Rig(cfg=Config(relay="focus"))
+    rig.c.handle([Appeared(det())])
+    rig.c.hotkey()
+    assert rig.focused == [PL] and ("focus_entry",) not in rig.panel.calls
+
+
+def test_focus_mode_failure_shows_message():
+    rig = Rig(cfg=Config(relay="focus"), result=RelayResult.NOT_FOCUSED)
+    rig.c.handle([Appeared(det())])
+    rig.c.hotkey()
+    assert ("set_message", "could not focus the window") in rig.panel.calls
+
+
+def test_hotkey_without_a_dialog_does_nothing():
+    rig = Rig()
+    rig.c.hotkey()
+    assert rig.panel.calls == [] and rig.focused == []
+
+
+def test_paused_ignores_events_and_hides():
+    rig = Rig()
+    rig.c.handle([Appeared(det())])
+    rig.c.paused = True
+    assert not rig.panel.visible
+    rig.c.handle([Updated(det())])
+    assert not rig.panel.visible and rig.sounds == 1
+    rig.c.paused = False
+    rig.c.handle([Updated(det())])
+    assert rig.panel.visible
+
+
+def test_second_profile_is_ignored_until_the_first_is_gone():
+    rig = Rig()
+    rig.c.handle([Appeared(det("daeva")), Appeared(det("other"))])
+    assert rig.panel.count("show") == 1 and ("show", "daeva") in rig.panel.calls
+    rig.c.handle([Gone("other")])
+    assert rig.panel.visible
+    rig.c.handle([Gone("daeva"), Updated(det("other"))])
+    assert ("show", "other") in rig.panel.calls and rig.panel.visible
+
+
+def test_answer_never_reaches_the_log(caplog):
+    caplog.set_level(logging.DEBUG)
+    rig = Rig()
+    rig.c.handle([Appeared(det())])
+    rig.c.submit("jrvlv")
+    assert "jrvlv" not in caplog.text and "relay" in caplog.text
