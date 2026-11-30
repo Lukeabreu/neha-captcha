@@ -169,7 +169,7 @@ def test_version_is_the_same_everywhere():
     import neha_captcha
 
     project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
-    assert project["version"] == neha_captcha.__version__ == "0.3.3"
+    assert project["version"] == neha_captcha.__version__ == "0.3.4"
 
 
 def test_check_update_now_logs_a_newer_release(tmp_path):
@@ -282,3 +282,66 @@ def test_lost_pictures_are_only_wired_in_debug_mode(tmp_path):
     assert build_watcher(Config(), [DAEVA], tmp_path, log).on_lost is None
     assert build_watcher(Config(debug=True), [DAEVA], tmp_path, log).on_lost is not None
     assert build_watcher(Config(debug=True), [DAEVA], None, log).on_lost is None
+
+
+class FakeTray:
+    def __init__(self, states):
+        self.states = list(states)
+        self.calls = 0
+
+    def ensure(self):
+        self.calls += 1
+        return self.states.pop(0) if len(self.states) > 1 else self.states[0]
+
+
+def test_tray_keeper_checks_on_its_interval_only():
+    from neha_captcha.app import TrayKeeper
+
+    tray = FakeTray(["present"])
+    keeper = TrayKeeper(tray, logging.getLogger("t"), every_s=5)
+    for now in (0.0, 1.0, 4.9, 5.0, 5.1, 10.0):
+        keeper.tick(now)
+    assert tray.calls == 2
+
+
+def test_tray_keeper_gives_the_icon_one_interval_to_appear_before_checking(caplog):
+    from neha_captcha.app import TrayKeeper
+
+    tray = FakeTray(["missing", "present"])
+    keeper = TrayKeeper(tray, logging.getLogger("t"), every_s=5)
+    keeper.tick(100.0)
+    keeper.tick(104.0)
+    assert tray.calls == 0 and caplog.text == ""
+
+
+def test_tray_keeper_logs_when_the_icon_had_to_be_put_back(caplog):
+    from neha_captcha.app import TrayKeeper
+
+    keeper = TrayKeeper(FakeTray(["present", "added", "present"]), logging.getLogger("t"), every_s=1)
+    for now in (0.0, 1.0, 2.0):
+        keeper.tick(now)
+    assert caplog.text.count("tray icon was gone and has been put back") == 1
+
+
+def test_tray_keeper_logs_a_missing_icon_once_and_its_return(caplog):
+    from neha_captcha.app import TrayKeeper
+
+    caplog.set_level(logging.INFO)
+    keeper = TrayKeeper(FakeTray(["missing", "missing", "missing", "added"]), logging.getLogger("t"), every_s=1)
+    for now in (0.0, 1.0, 2.0, 3.0, 4.0):
+        keeper.tick(now)
+    assert caplog.text.count("tray icon could not be shown") == 1
+    assert caplog.text.count("tray icon was gone and has been put back") == 1
+
+
+def test_tray_keeper_survives_an_error_from_the_icon(caplog):
+    from neha_captcha.app import TrayKeeper
+
+    class Broken:
+        def ensure(self):
+            raise OSError("shell is restarting")
+
+    keeper = TrayKeeper(Broken(), logging.getLogger("t"), every_s=1)
+    for now in (0.0, 1.0, 2.0, 3.0):
+        keeper.tick(now)
+    assert caplog.text.count("shell is restarting") == 1

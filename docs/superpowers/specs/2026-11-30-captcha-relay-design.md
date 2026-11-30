@@ -193,6 +193,11 @@ A tray icon offers Pause/Resume, Open config, Open log, Quit. Config is
 `neha-captcha.log` next to the exe, with detection events and relay steps
 (never the typed answer).
 
+The tray icon is checked every five seconds and added back when it is gone:
+the taskbar is rebuilt when a monitor is switched, unplugged or powered off,
+and the stock tray code deletes and re-adds its icon once on every display
+change without noticing a failed add.
+
 A second instance exits immediately.
 
 ### Layout

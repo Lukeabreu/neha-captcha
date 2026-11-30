@@ -239,3 +239,44 @@ def test_settings_window_opens_with_a_dark_title_bar_and_saves(tk_root):
     settings.save()
     pump(tk_root, 0.1)
     assert saved[0].relay == "focus" and not find_window_by_title("neha-captcha settings")
+
+
+@pytest.fixture
+def tray_icon():
+    from neha_captcha.icon import draw_icon
+    from neha_captcha.win32.tray import Icon
+
+    icon = Icon("neha-captcha-test", draw_icon(64), "neha-captcha test")
+    thread = threading.Thread(target=icon.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and icon.ensure() == "missing":
+        time.sleep(0.05)
+    if icon.ensure() == "missing":
+        icon.stop()
+        pytest.skip("this session has no notification area to put a tray icon in")
+    yield icon
+    icon.stop()
+    thread.join(5)
+
+
+def test_tray_icon_reports_present_while_it_is_there(tray_icon):
+    assert tray_icon.ensure() == "present"
+
+
+def test_a_tray_icon_that_was_removed_is_put_back(tray_icon):
+    tray_icon._hide()
+    assert tray_icon.ensure() == "added"
+    assert tray_icon.ensure() == "present"
+
+
+def test_a_display_change_leaves_the_tray_icon_in_place(tray_icon):
+    tray_icon._on_display_change(0, 0)
+    assert tray_icon.ensure() == "present"
+
+
+def test_ensure_before_the_icon_runs_does_nothing():
+    from neha_captcha.icon import draw_icon
+    from neha_captcha.win32.tray import Icon
+
+    assert Icon("neha-captcha-test", draw_icon(64), "x").ensure() == "missing"

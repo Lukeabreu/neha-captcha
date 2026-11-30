@@ -297,6 +297,11 @@ typing assumes a US key layout; use `typing = "unicode"`.
 
 **No tray icon, nothing in the log.** Another copy is already running (only one is allowed).
 
+**The tray icon vanishes after a monitor is switched, unplugged or turned off.** Windows rebuilds
+the taskbar then and can drop icons. The app checks every five seconds and puts its icon back;
+the log says `tray icon was gone and has been put back` when that happened. On Windows 11 a
+restored icon may land in the hidden-icons overflow (the `^` next to the clock).
+
 **The panel does not appear over the other program.** Exclusive fullscreen hides every other
 window; use borderless or windowed mode.
 

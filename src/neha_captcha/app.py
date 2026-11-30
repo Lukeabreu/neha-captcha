@@ -132,6 +132,38 @@ class ActionPump:
                 self._log.exception("%s action failed", kind)
 
 
+class TrayKeeper:
+    """Checks every few seconds that the tray icon is still there, and says so in the log when it was not."""
+
+    def __init__(self, icon, log: logging.Logger, every_s: float = 5.0) -> None:
+        self._icon = icon
+        self._log = log
+        self._every_s = every_s
+        self._next: float | None = None
+        self._state = "present"
+
+    def tick(self, now: float) -> None:
+        if self._next is None:
+            # The icon is created on its own thread; it gets one interval to appear.
+            self._next = now + self._every_s
+            return
+        if now < self._next:
+            return
+        self._next = now + self._every_s
+        try:
+            state = self._icon.ensure()
+        except Exception as error:
+            state = f"error: {error}"
+        if state == "added":
+            self._log.warning("tray icon was gone and has been put back")
+            state = "present"
+        elif state == "missing" and self._state != "missing":
+            self._log.warning("tray icon could not be shown; trying again every %g s", self._every_s)
+        elif state.startswith("error") and state != self._state:
+            self._log.warning("tray icon check failed: %s", state[7:])
+        self._state = state
+
+
 def build_watcher(
     cfg: Config,
     profiles: list[Profile],
@@ -329,6 +361,7 @@ class App:
         self.settings = None
 
         self.icon = self._tray_icon()
+        self._tray_keeper = TrayKeeper(self.icon, log)
         self.pump = ActionPump(
             self.actions,
             None,
@@ -520,6 +553,8 @@ class App:
             keep_running = self.pump.process()
             self._panel_rect = self.panel.screen_rect() if self.panel is not None else None
             self._report_stall()
+            if self._running:
+                self._tray_keeper.tick(time.monotonic())
         except Exception:
             self.log.exception("event loop error")
         finally:
@@ -546,6 +581,7 @@ class App:
         import pystray
 
         from .icon import draw_icon
+        from .win32.tray import Icon
 
         def open_release() -> None:
             if self._newer is not None:
@@ -568,4 +604,4 @@ class App:
             pystray.MenuItem("Open log", lambda: os.startfile(self.base / LOG_NAME)),
             pystray.MenuItem("Quit", lambda: self.actions.put(("quit", None))),
         )
-        return pystray.Icon(APP_NAME, draw_icon(64), APP_NAME, menu)
+        return Icon(APP_NAME, draw_icon(64), APP_NAME, menu)
