@@ -24,7 +24,7 @@ class ScreenSource:
             import mss
 
             # Created on first use so it lives on the thread that grabs.
-            self._mss = mss.mss()
+            self._mss = mss.MSS()
         frames = []
         for monitor in self._mss.monitors[1:]:
             shot = np.asarray(self._mss.grab(monitor))
