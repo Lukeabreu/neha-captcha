@@ -104,3 +104,14 @@ def test_show_uses_the_no_activate_hook_when_given(tk_root):
     p = Panel(tk_root, "paste", lambda a: None, lambda: None, lambda: None, show_no_activate=shown.append)
     p.show("daeva")
     assert len(shown) == 1 and isinstance(shown[0], int) and p.visible
+
+
+def test_screen_rect_is_known_only_while_shown(tk_root):
+    p, _ = make(tk_root)
+    assert p.screen_rect() is None
+    p.show("daeva")
+    tk_root.update()
+    rect = p.screen_rect()
+    assert rect.w > 0 and rect.h > 0 and rect.y >= 0
+    p.hide()
+    assert p.screen_rect() is None

@@ -5,10 +5,10 @@ import numpy as np
 from helpers import FakeSource, desktop_with_dialog, empty_desktop
 
 import neha_captcha.watcher as watcher_module
-from neha_captcha.capture import Frame, WindowSource
+from neha_captcha.capture import Frame, ScreenSource, WindowSource
 from neha_captcha.detect import SCALES
-from neha_captcha.profiles import Point, load_profile
-from neha_captcha.watcher import Appeared, Gone, Updated, Watcher
+from neha_captcha.profiles import Point, Rect, load_profile
+from neha_captcha.watcher import Appeared, Gone, Missed, Updated, Watcher
 
 DAEVA = load_profile(Path("profiles/daeva"))
 ALL = len(SCALES)
@@ -38,7 +38,7 @@ def test_appears_on_second_hit_then_updates():
 def test_gone_after_three_misses():
     w = full_watcher(frames((700, 300, 1.0), (700, 300, 1.0), None, None, None))
     events = [w.tick() for _ in range(5)]
-    assert events[2] == [] and events[3] == [] and events[4] == [Gone("daeva")]
+    assert events[2] == [Missed("daeva")] and events[3] == [Missed("daeva")] and events[4] == [Gone("daeva")]
 
 
 def test_frame_origin_is_added_to_placement():
@@ -128,8 +128,105 @@ def test_window_source_returns_nothing_when_window_missing():
 
 def test_window_source_returns_the_captured_frame():
     frame = Frame(empty_desktop(), 10, 20)
-    assert WindowSource("game", find=lambda title: 42, capture=lambda hwnd: frame).grab() == [frame]
+    (grabbed,) = WindowSource("game", find=lambda title: 42, capture=lambda hwnd: frame).grab()
+    assert grabbed.image is frame.image and (grabbed.left, grabbed.top, grabbed.hwnd) == (10, 20, 42)
 
 
 def test_window_source_returns_nothing_when_minimised():
     assert WindowSource("game", find=lambda title: 42, capture=lambda hwnd: None).grab() == []
+
+
+def test_detection_carries_the_window_the_frame_came_from():
+    w = full_watcher([[Frame(desktop_with_dialog(1920, 1080, 700, 300, 1.0), 0, 0, hwnd=42)]])
+    w.tick()
+    assert w.tick()[0].detection.hwnd == 42
+
+
+def test_screen_frames_have_no_window():
+    w = full_watcher(frames((700, 300, 1.0)))
+    w.tick()
+    assert w.tick()[0].detection.hwnd is None
+
+
+def test_masked_area_is_not_searched_and_the_source_frame_is_left_alone():
+    grabs = frames((700, 300, 1.0))
+    before = grabs[0][0].image.copy()
+    w = full_watcher(grabs, mask=lambda: Rect(700, 300, 250, 270))
+    assert [w.tick() for _ in range(3)] == [[], [], []]
+    assert (grabs[0][0].image == before).all()
+
+
+def test_mask_elsewhere_does_not_hide_the_dialog():
+    w = full_watcher(frames((700, 300, 1.0)), mask=lambda: Rect(1500, 16, 380, 360))
+    w.tick()
+    assert isinstance(w.tick()[0], Appeared)
+
+
+def test_mask_is_in_screen_coordinates():
+    frame = Frame(desktop_with_dialog(1920, 1080, 700, 300, 1.0), 1920, 0)
+    w = full_watcher([[frame]], mask=lambda: Rect(1920 + 700, 300, 250, 270))
+    assert [w.tick() for _ in range(2)] == [[], []]
+
+
+def test_window_source_logs_once_when_the_window_is_missing(caplog):
+    found = {"hwnd": 0}
+    source = WindowSource("game", find=lambda title: found["hwnd"], capture=lambda hwnd: None, log=logging.getLogger("test"))
+    source.grab()
+    source.grab()
+    assert caplog.text.count("no window with 'game' in its title") == 1
+    found["hwnd"] = 42
+    source.grab()
+    found["hwnd"] = 0
+    source.grab()
+    assert caplog.text.count("no window with 'game' in its title") == 2
+
+
+class FakeMss:
+    made = 0
+
+    def __init__(self, fail=False):
+        type(self).made += 1
+        self.monitors = [{"left": 0, "top": 0, "width": 8, "height": 4}, {"left": 0, "top": 0, "width": 8, "height": 4}]
+        self.fail = fail
+        self.closed = False
+
+    def grab(self, monitor):
+        if self.fail:
+            raise RuntimeError("display changed")
+        return np.zeros((monitor["height"], monitor["width"], 4), np.uint8)
+
+    def close(self):
+        self.closed = True
+
+
+def test_screen_source_recreates_its_grabber_after_a_failure():
+    made = []
+
+    def factory():
+        made.append(FakeMss(fail=len(made) == 0))
+        return made[-1]
+
+    source = ScreenSource(factory=factory)
+    try:
+        source.grab()
+    except RuntimeError:
+        pass
+    assert made[0].closed
+    assert source.grab()[0].image.shape == (4, 8, 3) and len(made) == 2
+
+
+def test_screen_source_recreates_its_grabber_when_the_display_layout_changes():
+    made = []
+    layout = {"value": (0, 0, 1920, 1080)}
+
+    def factory():
+        made.append(FakeMss())
+        return made[-1]
+
+    source = ScreenSource(factory=factory, layout=lambda: layout["value"])
+    source.grab()
+    source.grab()
+    assert len(made) == 1
+    layout["value"] = (0, 0, 3840, 1080)
+    source.grab()
+    assert len(made) == 2 and made[0].closed

@@ -15,6 +15,7 @@ from neha_captcha.keys import parse_hotkey
 from neha_captcha.panel import Panel
 from neha_captcha.profiles import Placement, Point, Rect
 from neha_captcha.relay import RelayResult, relay_answer
+import neha_captcha.win32.input as input_module
 from neha_captcha.win32.clipboard import Clipboard
 from neha_captcha.win32.hotkey import HotkeyThread
 from neha_captcha.win32.input import Input, send_input_available
@@ -168,3 +169,48 @@ def test_hotkey_thread_registers_and_stops():
     thread.start()
     assert thread.registered
     thread.stop()
+
+
+def test_clipboard_snapshot_restores_text():
+    clipboard = Clipboard()
+    clipboard.set_text("before")
+    saved = clipboard.snapshot()
+    clipboard.set_text("answer")
+    clipboard.restore(saved)
+    assert clipboard.get_text() == "before"
+
+
+def test_clipboard_snapshot_restores_non_text_formats():
+    import ctypes
+
+    clipboard = Clipboard()
+    custom = ctypes.windll.user32.RegisterClipboardFormatW("neha-captcha-test-format")
+    clipboard.set_raw({custom: b"\x01\x02\x03\x04payload"})
+    saved = clipboard.snapshot()
+    clipboard.set_text("answer")
+    assert custom not in clipboard.snapshot()
+    clipboard.restore(saved)
+    assert clipboard.snapshot()[custom].startswith(b"\x01\x02\x03\x04payload")
+    assert clipboard.get_text() is None
+
+
+def test_clipboard_snapshot_of_an_empty_clipboard_restores_to_empty():
+    clipboard = Clipboard()
+    clipboard.clear()
+    saved = clipboard.snapshot()
+    clipboard.set_text("answer")
+    clipboard.restore(saved)
+    assert clipboard.get_text() is None and clipboard.snapshot() == {}
+
+
+def test_a_failed_send_mid_combo_still_releases_the_held_key(monkeypatch):
+    sent = []
+
+    def flaky(*events):
+        sent.append((events[0].ki.wVk, bool(events[0].ki.dwFlags & input_module.KEYEVENTF_KEYUP)))
+        return 0 if len(sent) == 2 else 1
+
+    monkeypatch.setattr(input_module, "_send", flaky)
+    with pytest.raises(OSError):
+        Input(0).key_combo("ctrl", "v")
+    assert sent[0] == (0x11, False) and (0x11, True) in sent

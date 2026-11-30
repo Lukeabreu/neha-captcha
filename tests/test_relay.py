@@ -16,12 +16,12 @@ class Rig:
         self.win = FakeWindows(self.calls, **windows)
         self.clip = FakeClipboard(self.calls, clip_text)
 
-    def relay(self, answer="jrvlv", cfg=Config()):
+    def relay(self, answer="jrvlv", cfg=Config(), **kwargs):
         def sleep(seconds):
             self.sleeps.append(seconds)
             self.calls.append(("sleep", seconds))
 
-        return relay_answer(answer, PL, cfg, self.inp, self.win, self.clip, sleep=sleep)
+        return relay_answer(answer, PL, cfg, self.inp, self.win, self.clip, sleep=sleep, **kwargs)
 
     @property
     def actions(self):
@@ -38,23 +38,39 @@ def test_paste_sequence():
     assert rig.actions == [
         ("window_at", 100, 153),
         ("set_foreground", 77),
+        ("window_at", 100, 153),
         ("click", 100, 153),
         ("key_combo", "ctrl", "a"),
         ("set_text", "jrvlv"),
         ("key_combo", "ctrl", "v"),
-        ("set_text", "old clip"),
+        ("restore", "old clip"),
         ("click", 125, 248),
         ("set_cursor_pos", 5, 6),
         ("set_foreground", 11),
     ]
 
 
-def test_paste_clears_clipboard_when_it_held_no_text():
+def test_paste_puts_back_whatever_the_clipboard_held():
     rig = Rig(clip_text=None)
     rig.relay()
-    assert ("clear",) in rig.actions
-    assert rig.actions.index(("clear",)) > rig.actions.index(("key_combo", "ctrl", "v"))
-    assert ("set_text", None) not in rig.actions
+    assert ("restore", None) in rig.actions
+    assert rig.actions.index(("restore", None)) > rig.actions.index(("key_combo", "ctrl", "v"))
+    assert "clear" not in rig.names
+
+
+def test_clipboard_is_put_back_even_when_pasting_fails():
+    rig = Rig()
+    real = rig.inp.key_combo
+
+    def boom(*keys):
+        if keys == ("ctrl", "v"):
+            raise OSError("SendInput failed")
+        real(*keys)
+
+    rig.inp.key_combo = boom
+    with pytest.raises(OSError):
+        rig.relay()
+    assert ("restore", "old clip") in rig.actions
 
 
 def test_type_scancode():
@@ -97,6 +113,20 @@ def test_elevated_target_is_refused_before_any_input():
     assert rig.names == ["window_at"]
 
 
+def test_a_known_target_window_is_used_instead_of_whatever_covers_the_point():
+    rig = Rig(covered_by=55)
+    assert rig.relay(target=77) is RelayResult.SENT
+    assert rig.actions[0] == ("set_foreground", 77)
+    assert ("set_foreground", 55) not in rig.actions
+
+
+def test_nothing_is_sent_when_the_target_stays_covered_at_the_input_point():
+    rig = Rig(covered_by=55, stays_covered=True)
+    assert rig.relay(target=77) is RelayResult.NOT_FOCUSED
+    assert not {"click", "key_combo", "type_scancode", "type_unicode", "set_text"} & set(rig.names)
+    assert rig.actions[-1] == ("set_foreground", 11)
+
+
 def test_elevated_target_is_fine_when_we_are_elevated_too():
     rig = Rig(elevated=True, self_elevated=True)
     assert rig.relay() is RelayResult.SENT
@@ -128,6 +158,12 @@ def test_delays_use_key_delay_and_wait_before_restoring_the_clipboard():
     assert sorted(set(rig.sleeps)) == [0.03, 0.1] and rig.sleeps.count(0.1) == 1
 
 
+def test_paste_settle_time_comes_from_config():
+    rig = Rig()
+    rig.relay(cfg=Config(paste_settle_ms=400))
+    assert rig.calls[rig.calls.index(("key_combo", "ctrl", "v")) + 1] == ("sleep", 0.4)
+
+
 def test_an_input_error_still_restores_clipboard_pointer_and_focus():
     rig = Rig()
 
@@ -155,3 +191,9 @@ def test_focus_goes_back_to_the_window_named_by_restore_to():
     rig = Rig()
     relay_answer("jrvlv", PL, Config(), rig.inp, rig.win, rig.clip, sleep=lambda s: None, restore_to=42)
     assert rig.actions[-1] == ("set_foreground", 42)
+
+
+def test_focus_target_uses_a_known_target_window():
+    rig = Rig(covered_by=55)
+    assert focus_target(PL, rig.win, target=77) is RelayResult.SENT
+    assert rig.actions == [("set_foreground", 77)]

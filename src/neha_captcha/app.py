@@ -7,14 +7,16 @@ import time
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+import cv2
+
 from .capture import Frame, ScreenSource, WindowSource
 from .config import Config, load_config
 from .controller import Controller
 from .debug import save_debug_frame
-from .detect import Match
+from .detect import Match, best_match, search_region
 from .keys import parse_hotkey
 from .paths import app_dir, resource_dir
-from .profiles import Profile, load_profiles
+from .profiles import Profile, Rect, load_profiles
 from .relay import focus_target, relay_answer
 from .watcher import Watcher
 
@@ -38,17 +40,72 @@ def close_logging(log: logging.Logger) -> None:
         log.removeHandler(handler)
 
 
+def select_profiles(
+    builtin_dir: Path, override_dir: Path | None, only: tuple[str, ...], log: logging.Logger
+) -> list[Profile]:
+    """The configured profiles; a name that does not exist is reported, never fatal."""
+    everything = load_profiles(builtin_dir, override_dir)
+    if not only:
+        return everything
+    known = {profile.name for profile in everything}
+    for name in only:
+        if name not in known:
+            log.warning("profile '%s' does not exist (have: %s)", name, ", ".join(sorted(known)) or "none")
+    chosen = [profile for profile in everything if profile.name in only]
+    if not chosen:
+        log.warning("none of the configured profiles exist, watching every profile")
+        return everything
+    return chosen
+
+
+class ActionPump:
+    """Runs queued work on the Tk thread. One failing action never stops the rest."""
+
+    def __init__(self, actions: queue.Queue, controller, log: logging.Logger, on_pause_changed=lambda: None) -> None:
+        self._actions = actions
+        self._controller = controller
+        self._log = log
+        self._on_pause_changed = on_pause_changed
+
+    def process(self) -> bool:
+        """False once quit was requested."""
+        while True:
+            try:
+                kind, payload = self._actions.get_nowait()
+            except queue.Empty:
+                return True
+            if kind == "quit":
+                return False
+            try:
+                if kind == "events":
+                    self._controller.handle(payload)
+                elif kind == "hotkey":
+                    self._controller.hotkey()
+                elif kind == "pause":
+                    self._controller.paused = not self._controller.paused
+                    self._log.info("paused" if self._controller.paused else "resumed")
+                    self._on_pause_changed()
+            except Exception:
+                self._log.exception("%s action failed", kind)
+
+
 def build_watcher(
-    cfg: Config, profiles: list[Profile], debug_dir: Path | None, log: logging.Logger, window_api=None
+    cfg: Config,
+    profiles: list[Profile],
+    debug_dir: Path | None,
+    log: logging.Logger,
+    window_api=None,
+    mask=None,
+    layout=None,
 ) -> Watcher:
     if cfg.capture == "window":
         if window_api is None:
             from .win32.windows import capture_window, find_window_by_title
 
             window_api = (find_window_by_title, capture_window)
-        source = WindowSource(cfg.window_title, *window_api)
+        source = WindowSource(cfg.window_title, *window_api, log=log)
     else:
-        source = ScreenSource()
+        source = ScreenSource(layout=layout)
 
     on_debug = None
     if cfg.debug and debug_dir is not None:
@@ -61,7 +118,7 @@ def build_watcher(
                 log.info("debug %s: score %.3f at %.2fx", name, match.score, match.scale)
             save_debug_frame(debug_dir, name, frame, match, by_name[name])
 
-    return Watcher(source, profiles, cfg.search, on_debug=on_debug, log=log)
+    return Watcher(source, profiles, cfg.search, on_debug=on_debug, log=log, mask=mask)
 
 
 def selfcheck(app_directory: Path, resource_directory: Path, source=None) -> int:
@@ -76,19 +133,17 @@ def selfcheck(app_directory: Path, resource_directory: Path, source=None) -> int
             raise RuntimeError("the bundled profiles are missing")
         if not (resource_directory / "assets" / "alert.wav").is_file():
             raise RuntimeError("the bundled alert sound is missing")
-        if sys.platform == "win32":
-            import tkinter  # noqa: F401
-
-            import pystray  # noqa: F401
-
-            from .win32 import clipboard, hotkey, input, sound, windows  # noqa: F401
-
         watcher = build_watcher(cfg, bundled, None, log)
         if source is not None:
             watcher.source = source
         frames = watcher.source.grab()
-        watcher.source = _Replay(frames)
-        watcher.tick()
+        # Detection is run directly: Watcher.tick would log an error and carry on.
+        for frame in frames:
+            gray = cv2.cvtColor(frame.image, cv2.COLOR_BGR2GRAY)
+            for profile in bundled:
+                best_match(gray, profile.anchor, search_region(gray.shape[1], gray.shape[0], cfg.search))
+        if sys.platform == "win32":
+            _selfcheck_windows_parts(frames)
         log.info("selfcheck ok (%d frame(s))", len(frames))
         return 0
     except Exception:
@@ -98,12 +153,25 @@ def selfcheck(app_directory: Path, resource_directory: Path, source=None) -> int
         close_logging(log)
 
 
-class _Replay:
-    def __init__(self, frames: list[Frame]) -> None:
-        self._frames = frames
+def _selfcheck_windows_parts(frames: list[Frame]) -> None:
+    """Builds the panel and the tray icon once, so a missing bundled piece fails here."""
+    import tkinter as tk
 
-    def grab(self) -> list[Frame]:
-        return self._frames
+    from .panel import Panel
+    from .win32 import clipboard, hotkey, input, sound, windows  # noqa: F401
+
+    root = tk.Tk()
+    try:
+        root.withdraw()
+        panel = Panel(root, "paste", lambda answer: None, lambda: None, lambda: None, windows.show_no_activate)
+        panel.show("selfcheck")
+        if frames:
+            panel.update_image(frames[0].image[:186, :234])
+        root.update()
+        panel.hide()
+    finally:
+        root.destroy()
+    _tray_icon(queue.Queue(), None, Path("config.toml"), Path(LOG_NAME))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -124,7 +192,7 @@ def _run() -> int:
     from .win32.clipboard import Clipboard
     from .win32.hotkey import HotkeyThread
     from .win32.input import Input
-    from .win32.windows import Windows, set_dpi_aware, show_no_activate, single_instance
+    from .win32.windows import Windows, set_dpi_aware, show_no_activate, single_instance, virtual_desktop
 
     set_dpi_aware()
     if not single_instance(APP_NAME):
@@ -139,7 +207,7 @@ def _run() -> int:
     for warning in warnings:
         log.warning("config: %s", warning)
 
-    profiles = load_profiles(resource_dir() / "profiles", base / "profiles", cfg.profiles)
+    profiles = select_profiles(resource_dir() / "profiles", base / "profiles", cfg.profiles, log)
     if not profiles:
         log.error("no profiles to watch, exiting")
         return 1
@@ -163,6 +231,8 @@ def _run() -> int:
 
     # The window the person was working in, so focus can go back there after a relay.
     last_external = {"hwnd": 0}
+    # Read by the watcher thread, written on the Tk thread.
+    panel_area: dict[str, Rect | None] = {"rect": None}
 
     panel = Panel(
         root,
@@ -176,14 +246,17 @@ def _run() -> int:
         cfg,
         panel,
         play_sound,
-        relay=lambda answer, placement: relay_answer(
-            answer, placement, cfg, inputs, windows, clipboard, restore_to=last_external["hwnd"] or None
+        relay=lambda answer, detection: relay_answer(
+            answer, detection.placement, cfg, inputs, windows, clipboard,
+            restore_to=last_external["hwnd"] or None, target=detection.hwnd,
         ),
-        focus=lambda placement: focus_target(placement, windows),
+        focus=lambda detection: focus_target(detection.placement, windows, target=detection.hwnd),
         log=log,
     )
 
-    watcher = build_watcher(cfg, profiles, base / "debug", log)
+    watcher = build_watcher(
+        cfg, profiles, base / "debug", log, mask=lambda: panel_area["rect"], layout=virtual_desktop
+    )
     actions: queue.Queue = queue.Queue()
     stop = threading.Event()
 
@@ -207,30 +280,33 @@ def _run() -> int:
         log.warning("%s, continuing without a hotkey", error)
 
     icon = _tray_icon(actions, controller, config_path, base / LOG_NAME)
+    pump = ActionPump(actions, controller, log, on_pause_changed=icon.update_menu)
 
     def drain() -> None:
-        foreground = windows.foreground()
-        if foreground and foreground != panel.hwnd():
-            last_external["hwnd"] = foreground
-        while True:
-            try:
-                kind, payload = actions.get_nowait()
-            except queue.Empty:
-                break
-            if kind == "events":
-                controller.handle(payload)
-            elif kind == "hotkey":
-                controller.hotkey()
-            elif kind == "pause":
-                controller.paused = not controller.paused
-                log.info("paused" if controller.paused else "resumed")
-            elif kind == "quit":
+        keep_running = True
+        try:
+            foreground = windows.foreground()
+            if foreground and foreground != panel.hwnd():
+                last_external["hwnd"] = foreground
+            keep_running = pump.process()
+            panel_area["rect"] = panel.screen_rect()
+        except Exception:
+            log.exception("event loop error")
+        finally:
+            # Always rescheduled: without it the panel and the tray stop responding.
+            if keep_running:
+                root.after(POLL_MS, drain)
+            else:
                 root.quit()
-                return
-        root.after(POLL_MS, drain)
+
+    def run_tray() -> None:
+        try:
+            icon.run()
+        except Exception:
+            log.exception("tray icon failed")
 
     threading.Thread(target=watch, name="watcher", daemon=True).start()
-    threading.Thread(target=icon.run, name="tray", daemon=True).start()
+    threading.Thread(target=run_tray, name="tray", daemon=True).start()
     root.after(POLL_MS, drain)
     try:
         root.mainloop()
@@ -254,7 +330,10 @@ def _tray_icon(actions: queue.Queue, controller: Controller, config_path: Path, 
     draw.line((18, 34, 28, 44, 46, 20), fill=(240, 178, 50, 255), width=6, joint="curve")
 
     menu = pystray.Menu(
-        pystray.MenuItem(lambda item: "Resume" if controller.paused else "Pause", lambda: actions.put(("pause", None))),
+        pystray.MenuItem(
+            lambda item: "Resume" if controller is not None and controller.paused else "Pause",
+            lambda: actions.put(("pause", None)),
+        ),
         pystray.MenuItem("Open config", lambda: os.startfile(config_path)),
         pystray.MenuItem("Open log", lambda: os.startfile(log_path)),
         pystray.MenuItem("Quit", lambda: actions.put(("quit", None))),

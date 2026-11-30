@@ -1,13 +1,13 @@
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import cv2
 import numpy as np
 
 from .capture import Frame
 from .detect import SWEEP_ORDER, Match, Presence, match_scales, refine, search_region
-from .profiles import Placement, Profile, place
+from .profiles import Placement, Profile, Rect, place
 
 SWEEP_PER_TICK = 3
 
@@ -19,6 +19,7 @@ class Detection:
     crop: np.ndarray
     score: float
     scale: float
+    hwnd: int | None = None
 
 
 @dataclass(frozen=True, eq=False)
@@ -29,6 +30,13 @@ class Appeared:
 @dataclass(frozen=True, eq=False)
 class Updated:
     detection: Detection
+
+
+@dataclass(frozen=True)
+class Missed:
+    """The dialog is still counted as present but was not seen on this tick."""
+
+    profile_name: str
 
 
 @dataclass(frozen=True)
@@ -58,22 +66,25 @@ class Watcher:
         on_debug: Callable[[str, Frame, Match | None], None] | None = None,
         log: logging.Logger | None = None,
         sweep_per_tick: int = SWEEP_PER_TICK,
+        mask: Callable[[], Rect | None] | None = None,
     ) -> None:
         self.source = source
+        self.mask = mask
         self.search = search
         self.on_debug = on_debug
         self.log = log or logging.getLogger(__name__)
         self.sweep_per_tick = sweep_per_tick
         self._states = [_ProfileState(profile) for profile in profiles]
 
-    def tick(self) -> list[Appeared | Updated | Gone]:
+    def tick(self) -> list[Appeared | Updated | Missed | Gone]:
         try:
-            frames = [(frame, cv2.cvtColor(frame.image, cv2.COLOR_BGR2GRAY)) for frame in self.source.grab()]
+            masked = [self._masked(frame) for frame in self.source.grab()]
+            frames = [(frame, cv2.cvtColor(frame.image, cv2.COLOR_BGR2GRAY)) for frame in masked]
         except Exception as error:
             self.log.error("capture failed: %s", error)
             frames = []
 
-        events: list[Appeared | Updated | Gone] = []
+        events: list[Appeared | Updated | Missed | Gone] = []
         for state in self._states:
             try:
                 detection = self._detect(state, frames)
@@ -85,9 +96,23 @@ class Watcher:
                 events.append(Appeared(detection))
             elif change == "gone":
                 events.append(Gone(state.profile.name))
-            elif detection is not None and state.presence.present:
-                events.append(Updated(detection))
+            elif state.presence.present:
+                events.append(Updated(detection) if detection is not None else Missed(state.profile.name))
         return events
+
+    def _masked(self, frame: Frame) -> Frame:
+        """Blacks out the masked screen area (the app's own panel, which shows a copy of the dialog)."""
+        rect = self.mask() if self.mask is not None else None
+        if rect is None:
+            return frame
+        height, width = frame.image.shape[:2]
+        left, top = max(rect.x - frame.left, 0), max(rect.y - frame.top, 0)
+        right, bottom = min(rect.x + rect.w - frame.left, width), min(rect.y + rect.h - frame.top, height)
+        if left >= right or top >= bottom:
+            return frame
+        image = frame.image.copy()
+        image[top:bottom, left:right] = 0
+        return replace(frame, image=image)
 
     def _detect(self, state: _ProfileState, frames: list[tuple[Frame, np.ndarray]]) -> Detection | None:
         if not frames:
@@ -121,6 +146,7 @@ class Watcher:
             crop=crop,
             score=best.score,
             scale=best.scale,
+            hwnd=frame.hwnd,
         )
 
     def _best(

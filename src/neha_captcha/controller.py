@@ -7,9 +7,8 @@ import numpy as np
 
 from .alert import AlertTimer
 from .config import Config
-from .profiles import Placement
 from .relay import RelayResult
-from .watcher import Appeared, Detection, Gone, Updated
+from .watcher import Appeared, Detection, Gone, Missed, Updated
 
 MESSAGES = {
     RelayResult.NEEDS_ADMIN: "run neha-captcha as administrator",
@@ -17,6 +16,7 @@ MESSAGES = {
     RelayResult.NOT_FOCUSED: "could not focus the window",
 }
 RELAY_ERROR_MESSAGE = "could not send the answer, see the log"
+NOT_ON_SCREEN_MESSAGE = "the dialog is not on screen right now"
 
 
 class PanelPort(Protocol):
@@ -41,8 +41,8 @@ class Controller:
         cfg: Config,
         panel: PanelPort,
         play_sound: Callable[[], None],
-        relay: Callable[[str, Placement], RelayResult],
-        focus: Callable[[Placement], RelayResult],
+        relay: Callable[[str, Detection], RelayResult],
+        focus: Callable[[Detection], RelayResult],
         clock: Callable[[], float] = time.monotonic,
         log: logging.Logger | None = None,
     ) -> None:
@@ -55,6 +55,9 @@ class Controller:
         self._log = log or logging.getLogger(__name__)
         self._alert = AlertTimer(cfg.sound_repeat_s)
         self._current: Detection | None = None
+        # False while the dialog was not seen on the latest tick; nothing is
+        # relayed then, since it may already have closed.
+        self._seen = False
         self._dismissed = False
         self._paused = False
 
@@ -68,11 +71,14 @@ class Controller:
         if value:
             self._forget()
 
-    def handle(self, events: list[Appeared | Updated | Gone]) -> None:
+    def handle(self, events: list[Appeared | Updated | Missed | Gone]) -> None:
         if self._paused:
             return
         for event in events:
-            if isinstance(event, Gone):
+            if isinstance(event, Missed):
+                if self._current is not None and self._current.profile_name == event.profile_name:
+                    self._seen = False
+            elif isinstance(event, Gone):
                 if self._current is not None and self._current.profile_name == event.profile_name:
                     self._log.info("%s gone", event.profile_name)
                     self._forget()
@@ -89,8 +95,11 @@ class Controller:
             if self._panel.visible:
                 self._panel.hide()
             return
+        if not self._seen:
+            self._panel.set_message(NOT_ON_SCREEN_MESSAGE)
+            return
         try:
-            result = self._relay(answer, self._current.placement)
+            result = self._relay(answer, self._current)
         except Exception:
             # The answer is deliberately not part of any log line.
             self._log.exception("relay failed")
@@ -103,7 +112,7 @@ class Controller:
         if self._current is None:
             return
         try:
-            result = self._focus(self._current.placement)
+            result = self._focus(self._current)
         except Exception:
             self._log.exception("focus failed")
             self._panel.set_message(MESSAGES[RelayResult.NOT_FOCUSED])
@@ -140,6 +149,7 @@ class Controller:
             "%s appeared (score %.2f, scale %.2f)", detection.profile_name, detection.score, detection.scale
         )
         self._current = detection
+        self._seen = True
         self._dismissed = False
         self._alert.appeared(self._clock())
         self._play_sound()
@@ -148,6 +158,7 @@ class Controller:
 
     def _refresh(self, detection: Detection) -> None:
         self._current = detection
+        self._seen = True
         if self._dismissed:
             return
         self._panel.update_image(detection.crop)

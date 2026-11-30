@@ -1,6 +1,6 @@
 import pytest
 
-from neha_captcha.keys import parse_hotkey, scancode_for, to_absolute
+from neha_captcha.keys import parse_hotkey, scancode_for, shift_for, to_absolute
 
 
 def test_scancodes():
@@ -31,3 +31,11 @@ def test_to_absolute_handles_a_monitor_left_of_the_primary():
     assert to_absolute(-1920, 0, -1920, 0, 3840, 1080) == (0, 0)
     assert to_absolute(1919, 1079, -1920, 0, 3840, 1080) == (65535, 65535)
     assert to_absolute(0, 0, -1920, 0, 3840, 1080) == (32776, 0)
+
+
+def test_caps_lock_inverts_shift_for_letters_only():
+    assert shift_for("a", False, caps_lock=True) is True
+    assert shift_for("A", True, caps_lock=True) is False
+    assert shift_for("A", True, caps_lock=False) is True
+    assert shift_for("1", False, caps_lock=True) is False
+    assert shift_for("!", True, caps_lock=True) is True

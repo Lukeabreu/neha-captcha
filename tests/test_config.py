@@ -35,6 +35,7 @@ def test_overrides_are_read(tmp_path):
         ('interval_ms = "fast"', "interval_ms"),
         ("interval_ms = 0", "interval_ms"),
         ("key_delay_ms = -1", "key_delay_ms"),
+        ("paste_settle_ms = -5", "paste_settle_ms"),
         ("debug = 1", "debug"),
         ('profiles = "daeva"', "profiles"),
     ],
@@ -58,3 +59,21 @@ def test_unknown_key_is_ignored_with_warning(tmp_path):
     (tmp_path / "config.toml").write_text('rellay = "type"\n')
     cfg, warnings = load_config(tmp_path / "config.toml")
     assert cfg == Config() and "rellay" in warnings[0]
+
+
+def test_a_byte_order_mark_does_not_discard_the_file(tmp_path):
+    (tmp_path / "config.toml").write_bytes(b"\xef\xbb\xbf" + b'relay = "type"\n')
+    cfg, warnings = load_config(tmp_path / "config.toml")
+    assert cfg.relay == "type" and warnings == []
+
+
+def test_window_capture_without_a_title_falls_back_to_screen(tmp_path):
+    (tmp_path / "config.toml").write_text('capture = "window"\n')
+    cfg, warnings = load_config(tmp_path / "config.toml")
+    assert cfg.capture == "screen" and len(warnings) == 1 and "window_title" in warnings[0]
+
+
+def test_window_capture_with_a_title_is_kept(tmp_path):
+    (tmp_path / "config.toml").write_text('capture = "window"\nwindow_title = "game"\n')
+    cfg, warnings = load_config(tmp_path / "config.toml")
+    assert cfg.capture == "window" and warnings == []

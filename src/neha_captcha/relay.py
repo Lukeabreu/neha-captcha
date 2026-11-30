@@ -7,9 +7,6 @@ from .config import Config
 from .keys import scancode_for
 from .profiles import Placement
 
-# How long the target gets to read the clipboard before it is put back.
-CLIPBOARD_SETTLE_S = 0.1
-
 
 class InputBackend(Protocol):
     def cursor_pos(self) -> tuple[int, int]: ...
@@ -29,9 +26,9 @@ class WindowBackend(Protocol):
 
 
 class ClipboardBackend(Protocol):
-    def get_text(self) -> str | None: ...
+    def snapshot(self) -> object: ...
+    def restore(self, snapshot: object) -> None: ...
     def set_text(self, text: str) -> None: ...
-    def clear(self) -> None: ...
 
 
 class RelayResult(enum.Enum):
@@ -41,8 +38,8 @@ class RelayResult(enum.Enum):
     NOT_FOCUSED = "not_focused"
 
 
-def focus_target(placement: Placement, win: WindowBackend) -> RelayResult:
-    target = win.window_at(placement.input.x, placement.input.y)
+def focus_target(placement: Placement, win: WindowBackend, target: int | None = None) -> RelayResult:
+    target = target or win.window_at(placement.input.x, placement.input.y)
     if not target:
         return RelayResult.NO_WINDOW
     win.set_foreground(target)
@@ -58,9 +55,16 @@ def relay_answer(
     clip: ClipboardBackend,
     sleep: Callable[[float], None] = time.sleep,
     restore_to: int | None = None,
+    target: int | None = None,
 ) -> RelayResult:
-    """`restore_to` names the window that gets focus back; by default the one that had it."""
-    target = win.window_at(placement.input.x, placement.input.y)
+    """Enters `answer` into the dialog at `placement`.
+
+    `target` is the window the dialog was captured from, when known; otherwise
+    it is the window under the input point. `restore_to` names the window that
+    gets focus back; by default the one that had it.
+    """
+    point = placement.input
+    target = target or win.window_at(point.x, point.y)
     if not target:
         return RelayResult.NO_WINDOW
     # Windows drops synthetic input aimed at a process more privileged than the sender.
@@ -70,20 +74,24 @@ def relay_answer(
     delay = cfg.key_delay_ms / 1000
     previous = win.foreground()
     cursor = inp.cursor_pos()
+    back_to = restore_to or previous
     if previous != target:
         win.set_foreground(target)
         sleep(delay)
-        # Typing without the target in front would land in whatever app is.
-        if win.foreground() != target:
-            return RelayResult.NOT_FOCUSED
+    # Clicks and keys go to whatever is in front at the input point, so both
+    # the foreground window and the window at that point have to be the target.
+    if win.foreground() != target or win.window_at(point.x, point.y) != target:
+        if back_to and win.foreground() != back_to:
+            win.set_foreground(back_to)
+        return RelayResult.NOT_FOCUSED
 
     try:
-        inp.click(placement.input.x, placement.input.y)
+        inp.click(point.x, point.y)
         sleep(delay)
         inp.key_combo("ctrl", "a")
         sleep(delay)
         if cfg.relay == "paste":
-            _paste(answer, inp, clip, sleep, delay)
+            _paste(answer, inp, clip, sleep, delay, cfg.paste_settle_ms / 1000)
         else:
             _type(answer, cfg.typing, inp)
         sleep(delay)
@@ -95,24 +103,21 @@ def relay_answer(
             sleep(delay)
     finally:
         inp.set_cursor_pos(*cursor)
-        back_to = restore_to or previous
         if back_to and back_to != target:
             win.set_foreground(back_to)
     return RelayResult.SENT
 
 
-def _paste(answer: str, inp: InputBackend, clip: ClipboardBackend, sleep, delay: float) -> None:
-    saved = clip.get_text()
+def _paste(answer: str, inp: InputBackend, clip: ClipboardBackend, sleep, delay: float, settle: float) -> None:
+    saved = clip.snapshot()
     clip.set_text(answer)
     try:
         sleep(delay)
         inp.key_combo("ctrl", "v")
-        sleep(CLIPBOARD_SETTLE_S)
+        # The target reads the clipboard after it handles the key, not during.
+        sleep(settle)
     finally:
-        if saved is None:
-            clip.clear()
-        else:
-            clip.set_text(saved)
+        clip.restore(saved)
 
 
 def _type(answer: str, typing: str, inp: InputBackend) -> None:

@@ -1,11 +1,13 @@
 import logging
+import queue
 import wave
 from pathlib import Path
 
 import cv2
+import numpy as np
 from helpers import FakeSource, desktop_with_dialog, empty_desktop
 
-from neha_captcha.app import build_watcher, main, selfcheck
+from neha_captcha.app import ActionPump, build_watcher, main, select_profiles, selfcheck
 from neha_captcha.capture import Frame, ScreenSource, WindowSource
 from neha_captcha.config import Config
 from neha_captcha.debug import save_debug_frame
@@ -82,3 +84,67 @@ def test_main_off_windows_says_so(capsys):
         return
     assert main([]) == 1
     assert "runs on Windows only" in capsys.readouterr().out
+
+
+def test_selfcheck_fails_when_detection_cannot_run(tmp_path):
+    broken = [[Frame(np.zeros((10, 10), np.uint8), 0, 0)]]
+    assert selfcheck(tmp_path, Path("."), source=FakeSource(broken)) == 1
+
+
+def test_unknown_profile_names_warn_and_fall_back_to_all(caplog):
+    log = logging.getLogger("t")
+    chosen = select_profiles(Path("profiles"), None, ("deava",), log)
+    assert [p.name for p in chosen] == ["daeva"]
+    assert "'deava'" in caplog.text and "watching every profile" in caplog.text
+
+
+def test_known_profile_names_are_honoured(caplog):
+    chosen = select_profiles(Path("profiles"), None, ("daeva", "nope"), logging.getLogger("t"))
+    assert [p.name for p in chosen] == ["daeva"] and "'nope'" in caplog.text
+
+
+class FakeController:
+    def __init__(self):
+        self.paused = False
+        self.seen = []
+
+    def handle(self, events):
+        if events == "boom":
+            raise RuntimeError("panel exploded")
+        self.seen.append(("events", events))
+
+    def hotkey(self):
+        self.seen.append(("hotkey",))
+
+
+def pump_with(*items):
+    actions = queue.Queue()
+    for item in items:
+        actions.put(item)
+    controller = FakeController()
+    changes = []
+    pump = ActionPump(actions, controller, logging.getLogger("t"), on_pause_changed=lambda: changes.append(controller.paused))
+    return pump, controller, changes
+
+
+def test_pump_dispatches_actions_in_order():
+    pump, controller, _ = pump_with(("events", ["e"]), ("hotkey", None))
+    assert pump.process() is True
+    assert controller.seen == [("events", ["e"]), ("hotkey",)]
+
+
+def test_pump_survives_a_failing_action_and_runs_the_rest(caplog):
+    pump, controller, _ = pump_with(("events", "boom"), ("hotkey", None))
+    assert pump.process() is True
+    assert controller.seen == [("hotkey",)] and "panel exploded" in caplog.text
+
+
+def test_pump_toggles_pause_and_reports_the_new_state():
+    pump, controller, changes = pump_with(("pause", None))
+    pump.process()
+    assert controller.paused is True and changes == [True]
+
+
+def test_pump_returns_false_on_quit_and_leaves_later_actions():
+    pump, controller, _ = pump_with(("quit", None), ("hotkey", None))
+    assert pump.process() is False and controller.seen == []

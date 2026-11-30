@@ -53,3 +53,8 @@ def to_absolute(x: int, y: int, vleft: int, vtop: int, vwidth: int, vheight: int
         round((x - vleft) * 65535 / max(vwidth - 1, 1)),
         round((y - vtop) * 65535 / max(vheight - 1, 1)),
     )
+
+
+def shift_for(character: str, shift: bool, caps_lock: bool) -> bool:
+    """Whether Shift must be held so `character` comes out right with Caps Lock in that state."""
+    return shift != caps_lock if character.isalpha() else shift

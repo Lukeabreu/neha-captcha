@@ -14,6 +14,7 @@ class Config:
     submit: str = "click"
     typing: str = "scancode"
     key_delay_ms: int = 30
+    paste_settle_ms: int = 100
     hotkey: str = "ctrl+alt+c"
     sound_file: str = ""
     sound_repeat_s: int = 10
@@ -50,6 +51,11 @@ typing = "scancode"
 # Pause between each click and key, in milliseconds.
 key_delay_ms = 30
 
+# Only for relay = "paste": how long the window gets to take the pasted text
+# before the clipboard is put back, in milliseconds. Raise it if the old
+# clipboard content gets pasted instead of the answer.
+paste_settle_ms = 100
+
 # Global hotkey that jumps to the panel (or to the window in "focus" mode).
 hotkey = "ctrl+alt+c"
 
@@ -70,7 +76,7 @@ _CHOICES = {
     "submit": ("click", "enter", "none"),
     "typing": ("scancode", "unicode"),
 }
-_MINIMUMS = {"interval_ms": 50, "key_delay_ms": 0, "sound_repeat_s": 0}
+_MINIMUMS = {"interval_ms": 50, "key_delay_ms": 0, "paste_settle_ms": 0, "sound_repeat_s": 0}
 
 
 def load_config(path: Path) -> tuple[Config, list[str]]:
@@ -78,7 +84,8 @@ def load_config(path: Path) -> tuple[Config, list[str]]:
         path.write_text(DEFAULT_CONFIG_TOML, encoding="utf-8")
         return Config(), []
     try:
-        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+        # utf-8-sig: Notepad saves with a byte order mark, which TOML rejects.
+        raw = tomllib.loads(path.read_text(encoding="utf-8-sig"))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError) as error:
         return Config(), [f"{path.name} could not be read, using defaults: {error}"]
 
@@ -94,6 +101,9 @@ def load_config(path: Path) -> tuple[Config, list[str]]:
             warnings.append(f"{key} = {value!r} {problem}, using {getattr(cfg, key)!r}")
             continue
         cfg = replace(cfg, **{key: tuple(value) if key == "profiles" else value})
+    if cfg.capture == "window" and not cfg.window_title.strip():
+        warnings.append('capture = "window" needs window_title, using "screen"')
+        cfg = replace(cfg, capture="screen")
     return cfg, warnings
 
 

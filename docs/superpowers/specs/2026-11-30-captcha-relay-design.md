@@ -108,6 +108,9 @@ window) is searched, which is faster and leaves less room for false matches.
 The dialog counts as present after 2 consecutive matching frames and as gone
 after 3 consecutive misses.
 
+The panel shows a copy of the dialog, so its own area is blacked out of every
+frame before matching.
+
 Two capture sources, chosen in config:
 
 - `screen` (default): the whole virtual desktop, all monitors. Sees only
@@ -158,12 +161,15 @@ When a dialog becomes present:
 For `paste` and `type`, on Enter with a non-empty answer:
 
 1. Remember the foreground window and pointer position.
-2. Find the window under the dialog's `input` point and bring it to the
-   foreground.
+2. Pick the target window: the one the dialog was captured from in `window`
+   mode, otherwise the window under the dialog's `input` point. Bring it to
+   the foreground. If it is not in front afterwards, or another window still
+   covers the `input` point, stop: nothing is clicked or typed.
 3. Click `input` and select all (Ctrl+A) so the answer replaces what is
    there. Then `paste`: save the clipboard text, put the answer on the
-   clipboard, send Ctrl+V, restore the saved clipboard text. Or `type`: send
-   the characters one by one.
+   clipboard, send Ctrl+V, wait `paste_settle_ms` (default 100), put the
+   saved content back (text, images, file lists and rich text alike). Or
+   `type`: send the characters one by one.
 4. Submit according to `submit`: `click` (default, clicks `confirm`),
    `enter`, or `none`.
 5. Restore the pointer position and the previous foreground window.
@@ -172,6 +178,9 @@ Clicks and keys use `SendInput`. In `type` mode, `typing = "scancode"`
 (default) sends hardware scan codes with Shift where needed, which programs
 reading raw input accept; `typing = "unicode"` sends Unicode characters for
 ordinary apps. A `key_delay_ms` (default 30) spaces every key and click.
+
+Nothing is relayed while the dialog was not seen on the latest check (it may
+have just closed); the panel says so instead.
 
 If the dialog is still present afterwards (wrong answer, new image), the
 panel stays up with the field cleared and the sound does not replay for that
@@ -226,7 +235,7 @@ pytest, run on macOS and in CI:
 
 ### Build and release
 
-`.github/workflows/release.yml` on `windows-latest`:
+`.github/workflows/build.yml` on `windows-latest`:
 
 - on every push and PR: install, run pytest, build the exe with PyInstaller
   (one-file, windowed, profiles and sound bundled), upload it as a workflow
@@ -304,6 +313,9 @@ back through the log and the debug frame and are fixed as follow-ups.
   use `type`.
 - Whole-screen capture assumes the dialog is visible on some monitor. If its
   window is covered, use `capture = "window"`.
+- `window` capture assumes the target window is DPI aware. For one that is
+  not, on a scaled display, the captured picture and the screen disagree in
+  size and the click lands in the wrong place inside that window.
 - The Windows-only modules cannot be run during development; the first run
   on Windows is the real test of capture in `window` mode, focus switching
   and typing.

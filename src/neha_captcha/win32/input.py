@@ -2,7 +2,7 @@ import ctypes
 import time
 from ctypes import wintypes
 
-from ..keys import scancode_for, to_absolute
+from ..keys import scancode_for, shift_for, to_absolute
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 
@@ -12,6 +12,7 @@ MOUSEEVENTF_MOVE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP = 0x0001, 0x0002, 0x0
 MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_ABSOLUTE = 0x4000, 0x8000
 MAPVK_VK_TO_VSC = 0
 SHIFT_SCANCODE = 0x2A
+VK_CAPITAL = 0x14
 SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN = 76, 77, 78, 79
 
 VIRTUAL_KEYS = {"ctrl": 0x11, "shift": 0x10, "alt": 0x12, "enter": 0x0D}
@@ -63,6 +64,8 @@ user32.MapVirtualKeyW.argtypes = (wintypes.UINT, wintypes.UINT)
 user32.MapVirtualKeyW.restype = wintypes.UINT
 user32.GetSystemMetrics.argtypes = (ctypes.c_int,)
 user32.GetSystemMetrics.restype = ctypes.c_int
+user32.GetKeyState.argtypes = (ctypes.c_int,)
+user32.GetKeyState.restype = wintypes.SHORT
 
 
 def _send(*events: INPUT) -> int:
@@ -111,24 +114,43 @@ class Input:
 
     def key_combo(self, *keys: str) -> None:
         codes = [self._virtual_key(key) for key in keys]
-        for vk in codes:
-            self._emit(_key(vk, user32.MapVirtualKeyW(vk, MAPVK_VK_TO_VSC), 0))
-        for vk in reversed(codes):
-            self._emit(_key(vk, user32.MapVirtualKeyW(vk, MAPVK_VK_TO_VSC), KEYEVENTF_KEYUP))
+        held: list[INPUT] = []
+        try:
+            for vk in codes:
+                scan = user32.MapVirtualKeyW(vk, MAPVK_VK_TO_VSC)
+                self._emit(_key(vk, scan, 0))
+                held.append(_key(vk, scan, KEYEVENTF_KEYUP))
+        finally:
+            self._release(held)
 
     def type_scancode(self, text: str) -> None:
+        caps_lock = bool(user32.GetKeyState(VK_CAPITAL) & 1)
         for character in text:
             mapped = scancode_for(character)
             if mapped is None:
                 self.type_unicode(character)
                 continue
             code, shift = mapped
-            if shift:
-                self._emit(_key(0, SHIFT_SCANCODE, KEYEVENTF_SCANCODE))
-            self._emit(_key(0, code, KEYEVENTF_SCANCODE))
-            self._emit(_key(0, code, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP))
-            if shift:
-                self._emit(_key(0, SHIFT_SCANCODE, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP))
+            held: list[INPUT] = []
+            try:
+                if shift_for(character, shift, caps_lock):
+                    self._emit(_key(0, SHIFT_SCANCODE, KEYEVENTF_SCANCODE))
+                    held.append(_key(0, SHIFT_SCANCODE, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP))
+                self._emit(_key(0, code, KEYEVENTF_SCANCODE))
+                held.append(_key(0, code, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP))
+            finally:
+                self._release(held)
+
+    def _release(self, key_ups: list[INPUT]) -> None:
+        """Releases every held key, last pressed first, even if a release fails: a key left down outlives the app."""
+        failure: OSError | None = None
+        for key_up in reversed(key_ups):
+            try:
+                self._emit(key_up)
+            except OSError as error:
+                failure = failure or error
+        if failure is not None:
+            raise failure
 
     def type_unicode(self, text: str) -> None:
         units = text.encode("utf-16-le")

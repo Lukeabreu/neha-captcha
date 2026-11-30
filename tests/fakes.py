@@ -23,9 +23,14 @@ class FakeInput:
 
 
 class FakeWindows:
-    def __init__(self, calls, target=77, previous=11, elevated=False, self_elevated=False, focus_works=True):
+    def __init__(
+        self, calls, target=77, previous=11, elevated=False, self_elevated=False, focus_works=True,
+        covered_by=None, stays_covered=False,
+    ):
         self.calls = calls
         self.target = target
+        self._covered_by = covered_by
+        self._stays_covered = stays_covered
         self._foreground = previous
         self._elevated = elevated
         self._self_elevated = self_elevated
@@ -42,6 +47,8 @@ class FakeWindows:
 
     def window_at(self, x, y):
         self.calls.append(("window_at", x, y))
+        if self._covered_by is not None and (self._stays_covered or self._foreground != self.target):
+            return self._covered_by
         return self.target
 
     def is_elevated(self, hwnd):
@@ -66,3 +73,10 @@ class FakeClipboard:
     def clear(self):
         self.calls.append(("clear",))
         self._text = None
+
+    def snapshot(self):
+        return ("snapshot", self._text)
+
+    def restore(self, snapshot):
+        self.calls.append(("restore", snapshot[1]))
+        self._text = snapshot[1]

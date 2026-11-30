@@ -4,6 +4,8 @@ from collections.abc import Callable
 import numpy as np
 from PIL import Image, ImageTk
 
+from .profiles import Rect
+
 MARGIN = 16
 MAX_IMAGE_WIDTH = 360
 BACKGROUND = "#1e1f22"
@@ -120,6 +122,15 @@ class Panel:
         self.window.update_idletasks()
         x = self.window.winfo_screenwidth() - self.window.winfo_reqwidth() - MARGIN
         self.window.geometry(f"+{max(x, 0)}+{MARGIN}")
+
+    def screen_rect(self) -> Rect | None:
+        """Where the panel is on screen, or None while hidden."""
+        if not self.visible:
+            return None
+        return Rect(
+            self.window.winfo_rootx(), self.window.winfo_rooty(),
+            self.window.winfo_width(), self.window.winfo_height(),
+        )
 
     def hwnd(self) -> int:
         return int(self.window.wm_frame(), 16)

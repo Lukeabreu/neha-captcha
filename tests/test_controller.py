@@ -8,7 +8,7 @@ from neha_captcha.config import Config
 from neha_captcha.controller import Controller
 from neha_captcha.profiles import Placement, Point, Rect
 from neha_captcha.relay import RelayResult
-from neha_captcha.watcher import Appeared, Detection, Gone, Updated
+from neha_captcha.watcher import Appeared, Detection, Gone, Missed, Updated
 
 PL = Placement(Rect(0, 0, 10, 10), Point(100, 153), Point(125, 248))
 
@@ -51,6 +51,7 @@ class Rig:
         self.panel = FakePanel()
         self.sounds = 0
         self.relayed = []
+        self.targets = []
         self.focused = []
         self.now = 0.0
         self.result = result
@@ -67,12 +68,13 @@ class Rig:
     def _sound(self):
         self.sounds += 1
 
-    def _relay(self, answer, placement):
-        self.relayed.append((answer, placement))
+    def _relay(self, answer, detection):
+        self.relayed.append((answer, detection.placement))
+        self.targets.append(detection.hwnd)
         return self.result
 
-    def _focus(self, placement):
-        self.focused.append(placement)
+    def _focus(self, detection):
+        self.focused.append(detection.placement)
         return self.result
 
 
@@ -278,3 +280,29 @@ def test_answer_never_reaches_the_log(caplog):
     rig.c.handle([Appeared(det())])
     rig.c.submit("jrvlv")
     assert "jrvlv" not in caplog.text and "relay" in caplog.text
+
+
+def test_submit_while_the_dialog_is_missing_sends_nothing_and_says_so():
+    rig = Rig()
+    rig.c.handle([Appeared(det())])
+    rig.c.handle([Missed("daeva")])
+    rig.c.submit("jrvlv")
+    assert rig.relayed == [] and ("set_message", "the dialog is not on screen right now") in rig.panel.calls
+    rig.c.handle([Updated(det())])
+    rig.c.submit("jrvlv")
+    assert rig.relayed == [("jrvlv", PL)]
+
+
+def test_a_miss_for_another_profile_does_not_block_submit():
+    rig = Rig()
+    rig.c.handle([Appeared(det())])
+    rig.c.handle([Missed("other")])
+    rig.c.submit("jrvlv")
+    assert rig.relayed == [("jrvlv", PL)]
+
+
+def test_relay_gets_the_window_the_dialog_was_captured_from():
+    rig = Rig()
+    rig.c.handle([Appeared(Detection("daeva", PL, det().crop, 0.99, 1.0, hwnd=42))])
+    rig.c.submit("jrvlv")
+    assert rig.targets == [42]
