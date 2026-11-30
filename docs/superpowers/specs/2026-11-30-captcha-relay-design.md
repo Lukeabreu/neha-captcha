@@ -286,6 +286,11 @@ cannot be interrupted, and a new grabber is made on a new thread; at most
 three are left behind at a time and each closes its grabber when it finally
 returns. The watcher keeps ticking and logging throughout.
 
+With `debug = true`, the moment a dialog goes from present to gone a JPEG of
+every captured area is saved to `debug/` (`lost-<date>-<time>-...`), the last
+five events kept: the per-check debug picture is overwritten half a second
+later, so this is the record of where the dialog went.
+
 A windowed exe dies silently, so `faulthandler` writes a native crash to
 `neha-captcha-crash.log` and Python errors on any thread go to the log.
 

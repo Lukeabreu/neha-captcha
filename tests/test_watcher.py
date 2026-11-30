@@ -389,3 +389,33 @@ def test_a_check_is_not_stalled_before_the_limit():
     w.source = SlowSource(clock, 9.0, during=lambda: seen.append(w.stalled(clock.now)))
     w.tick()
     assert seen == [None]
+
+
+def test_the_frames_of_the_moment_a_dialog_is_lost_are_handed_over_once():
+    lost = []
+    grabs = frames((700, 300, 1.0), (700, 300, 1.0), None, None, None, None)
+    w = full_watcher(grabs, on_lost=lambda name, captured: lost.append((name, captured)))
+    for _ in range(6):
+        w.tick()
+    assert len(lost) == 1 and lost[0][0] == "daeva"
+    assert [frame.image.shape[:2] for frame in lost[0][1]] == [(1080, 1920)]
+
+
+def test_nothing_is_handed_over_while_the_dialog_stays_or_never_was():
+    lost = []
+    w = full_watcher(frames((700, 300, 1.0)), on_lost=lambda name, captured: lost.append(name))
+    for _ in range(5):
+        w.tick()
+    w2 = full_watcher(frames(None), on_lost=lambda name, captured: lost.append(name))
+    for _ in range(5):
+        w2.tick()
+    assert lost == []
+
+
+def test_a_failing_lost_handler_does_not_stop_the_gone_event(caplog):
+    def boom(name, captured):
+        raise OSError("disk full")
+
+    w = full_watcher(frames((700, 300, 1.0), (700, 300, 1.0), None, None, None), on_lost=boom, log=logging.getLogger("test"))
+    events = [w.tick() for _ in range(5)]
+    assert events[4] == [Gone("daeva")] and "disk full" in caplog.text

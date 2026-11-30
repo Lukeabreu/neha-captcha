@@ -1,3 +1,4 @@
+import datetime
 import faulthandler
 import logging
 import os
@@ -15,7 +16,7 @@ from . import __version__
 from .capture import Frame, GuardedSource, ScreenSource, WindowSource
 from .config import Config, load_config, save_config
 from .controller import Controller
-from .debug import save_debug_frame
+from .debug import save_debug_frame, save_lost_frames
 from .detect import Match, best_match, search_region
 from .keys import parse_hotkey
 from .paths import app_dir, resource_dir
@@ -163,8 +164,16 @@ def build_watcher(
             log.info("debug %s: score %.3f at %.2fx", name, match.score, match.scale)
         save_debug_frame(debug_dir, name, frame, match, by_name[name])
 
-    on_debug = debug_sink if cfg.debug and debug_dir is not None else None
-    return Watcher(source, profiles, cfg.search, on_debug=on_debug, log=log, mask=mask)
+    def lost_sink(name: str, frames: list[Frame]) -> None:
+        paths = save_lost_frames(debug_dir, name, frames, datetime.datetime.now())
+        log.info("%s lost: %d picture(s) of the screen saved as %s*", name, len(paths), paths[0].name[:20] if paths else "")
+
+    debugging = cfg.debug and debug_dir is not None
+    return Watcher(
+        source, profiles, cfg.search, log=log, mask=mask,
+        on_debug=debug_sink if debugging else None,
+        on_lost=lost_sink if debugging else None,
+    )
 
 
 def selfcheck(app_directory: Path, resource_directory: Path, source=None) -> int:

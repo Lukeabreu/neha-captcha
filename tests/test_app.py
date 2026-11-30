@@ -169,7 +169,7 @@ def test_version_is_the_same_everywhere():
     import neha_captcha
 
     project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
-    assert project["version"] == neha_captcha.__version__ == "0.3.2"
+    assert project["version"] == neha_captcha.__version__ == "0.3.3"
 
 
 def test_check_update_now_logs_a_newer_release(tmp_path):
@@ -248,3 +248,37 @@ def test_crash_reporting_writes_python_errors_from_any_thread_to_the_log(tmp_pat
     text = (tmp_path / "neha-captcha.log").read_text()
     assert "thread exploded" in text and "doomed" in text
     assert (tmp_path / "neha-captcha-crash.log").exists()
+
+
+def test_lost_frames_are_saved_as_small_pictures_named_after_their_area(tmp_path):
+    import datetime
+
+    from neha_captcha.debug import save_lost_frames
+
+    captured = [Frame(empty_desktop(2560, 1440), 0, 0), Frame(empty_desktop(1920, 1080), -1920, 360)]
+    when = datetime.datetime(2026, 11, 30, 15, 8, 38)
+    paths = save_lost_frames(tmp_path, "daeva", captured, when)
+    assert [p.name for p in paths] == [
+        "lost-20261130-150838-daeva-1-2560x1440-at-0_0.jpg",
+        "lost-20261130-150838-daeva-2-1920x1080-at-m1920_360.jpg",
+    ]
+    assert cv2.imread(str(paths[0])).shape == (1440, 2560, 3) and paths[0].stat().st_size < 400_000
+
+
+def test_only_the_latest_lost_events_are_kept(tmp_path):
+    import datetime
+
+    from neha_captcha.debug import save_lost_frames
+
+    captured = [Frame(empty_desktop(320, 200), 0, 0), Frame(empty_desktop(320, 200), 320, 0)]
+    for minute in range(7):
+        save_lost_frames(tmp_path, "daeva", captured, datetime.datetime(2026, 11, 30, 15, minute, 0), keep=3)
+    names = sorted(p.name for p in tmp_path.iterdir())
+    assert len(names) == 6 and names[0].startswith("lost-20261130-150400") and names[-1].startswith("lost-20261130-150600")
+
+
+def test_lost_pictures_are_only_wired_in_debug_mode(tmp_path):
+    log = logging.getLogger("t")
+    assert build_watcher(Config(), [DAEVA], tmp_path, log).on_lost is None
+    assert build_watcher(Config(debug=True), [DAEVA], tmp_path, log).on_lost is not None
+    assert build_watcher(Config(debug=True), [DAEVA], None, log).on_lost is None

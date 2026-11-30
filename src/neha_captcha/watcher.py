@@ -79,9 +79,11 @@ class Watcher:
         sweep_per_tick: int = SWEEP_PER_TICK,
         mask: Callable[[], Rect | None] | None = None,
         clock: Callable[[], float] = time.monotonic,
+        on_lost: Callable[[str, list[Frame]], None] | None = None,
     ) -> None:
         self.source = source
         self.mask = mask
+        self.on_lost = on_lost
         self._clock = clock
         # Read from another thread by stalled(); a tuple so the pair is swapped in one step.
         self._phase: tuple[str, float] | None = None
@@ -120,6 +122,7 @@ class Watcher:
                 events.append(Appeared(detection))
             elif change == "gone":
                 events.append(Gone(state.profile.name))
+                self._hand_over_lost(state.profile.name, [frame for frame, _ in frames])
             elif state.presence.present:
                 events.append(Updated(detection) if detection is not None else Missed(state.profile.name))
         finished = self._clock()
@@ -129,6 +132,14 @@ class Watcher:
                 "slow check: capture %.1f s, detection %.1f s", captured - started, finished - captured
             )
         return events
+
+    def _hand_over_lost(self, name: str, frames: list[Frame]) -> None:
+        if self.on_lost is None:
+            return
+        try:
+            self.on_lost(name, frames)
+        except Exception as error:
+            self.log.error("could not record what was on screen when %s was lost: %s", name, error)
 
     def stalled(self, now: float, after: float = STALLED_AFTER_S) -> str | None:
         """What the current check has been stuck in, once it has run for `after` seconds. Safe from any thread."""

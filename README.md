@@ -273,7 +273,9 @@ can be detected until the monitor is back, and the log shows it. Things to try, 
 `capture = "window"` with `window_title`, which does not depend on the desktop's size; a monitor
 option that keeps the DisplayPort link alive while on another input (often called *DP hot-plug
 detection* or *deep sleep*); or an HDMI connection or a display emulator plug. With
-`debug = true`, `debug/<profile>.png` shows exactly what was captured.
+`debug = true`, `debug/<profile>.png` shows exactly what was captured, and every time a dialog
+stops being found a picture of each captured area at that moment is kept as
+`debug/lost-<date>-<time>-...jpg` (the last five times).
 
 **It only works while the window is visible.** That is `capture = "screen"`. Set
 `capture = "window"` and `window_title` to part of the window's title to watch it while covered.
@@ -318,7 +320,7 @@ Everything is next to the exe:
 | `neha-captcha.log` | Detection and relay events, rotated at 1 MB (the typed answer is never logged) |
 | `neha-captcha-crash.log` | Written only if the app dies inside native code; empty otherwise |
 | `profiles/` | Your own profiles (optional) |
-| `debug/` | Last frame per profile, only with `debug = true` |
+| `debug/` | Last frame per profile and pictures of the screen from the last five times a dialog was lost, only with `debug = true` |
 
 ## Project layout
 
