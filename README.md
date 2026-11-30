@@ -1,0 +1,307 @@
+<p align="center">
+  <img src="assets/icon.png" alt="neha-captcha icon" width="128" height="128">
+</p>
+
+<h1 align="center">neha-captcha</h1>
+
+<p align="center">
+  A tray app that notices a verification dialog on screen, sounds an alert, and lets you<br>
+  answer it from a small always-on-top panel without leaving the window you are working in.
+</p>
+
+<p align="center">
+  <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6?logo=windows&logoColor=white">
+  <img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white">
+  <img alt="Single exe" src="https://img.shields.io/badge/ships%20as-one%20.exe-8b7bff">
+</p>
+
+<p align="center">
+  <img src="docs/panel.png" alt="The panel: a live picture of the dialog, a text field and a send button" width="392">
+</p>
+
+---
+
+## Table of contents
+
+- [What it is](#what-it-is)
+- [Features](#features)
+- [How it works](#how-it-works)
+- [Quick start](#quick-start)
+- [The panel](#the-panel)
+- [Relay modes](#relay-modes)
+- [Configuration](#configuration)
+- [Profiles](#profiles)
+- [Updates](#updates)
+- [Troubleshooting](#troubleshooting)
+- [Limits](#limits)
+- [Where the data lives](#where-the-data-lives)
+- [Project layout](#project-layout)
+- [Development](#development)
+- [Releasing](#releasing)
+
+## What it is
+
+A verification dialog can open in one window while you are busy in another, and its timer runs
+out before you see it. **neha-captcha** watches the screen for dialogs it has a *profile* for.
+When one appears it plays a sound and shows a panel in the top-right corner with a live picture
+of the dialog and a text field. You read the captcha and type the answer in the panel; the app
+enters it into the dialog and gives focus back to what you were doing.
+
+You always solve the captcha yourself. The app never reads, recognises or guesses the text: there
+is no OCR, no model and no solving service in it. It notifies and relays, nothing else.
+
+One Python program, shipped as a single `neha-captcha.exe`. Windows only.
+
+## Features
+
+- **Detection at any size.** A small anchor image of the dialog is matched at scales from 0.5x to
+  2.5x, on every monitor.
+- **Low idle cost.** A few scales are checked per tick in rotation; once the dialog's scale is
+  known a check takes a few milliseconds.
+- **A panel that stays out of the way.** Borderless, always on top, shown without taking keyboard
+  focus. A global hotkey jumps into it.
+- **Live picture.** The crop refreshes every tick, so the timer, the remaining chances and a
+  refreshed captcha image stay current.
+- **Three ways to answer:** paste, type key by key, or just bring the window forward and type
+  there yourself.
+- **Leaves your machine as it found it.** The clipboard (text, images, file lists), the pointer
+  position and the focused window are put back after a relay.
+- **Refuses rather than misfires.** Nothing is clicked or typed unless the dialog's own window is
+  in front at the input point and the dialog was seen on the latest check.
+- **Profiles are data.** Add a dialog by dropping a folder next to the exe; no rebuild.
+- **Update check.** Tells you when a newer release exists and links to it.
+
+## How it works
+
+```
+ screen / one window ──► watcher ──► events ──► controller ──► panel + sound
+   (mss / PrintWindow)   template     appeared    (Tk thread)        │
+                         matching     updated                        │ you type the answer
+                                      missed                         ▼
+                                      gone                         relay ──► the dialog
+                                                         (SendInput: click, Ctrl+A, Ctrl+V, click)
+```
+
+1. Every `interval_ms` the watcher grabs each monitor (or one window) and looks for each
+   profile's anchor in the middle of the frame.
+2. Two matching ticks in a row make the dialog *present*; three misses in a row make it *gone*.
+3. While present, the controller shows the panel, keeps its picture fresh and repeats the sound
+   until you answer.
+4. On Enter the relay brings the dialog's window to the front, clicks the text field, replaces
+   its content with your answer, submits, and restores pointer, clipboard and focus.
+
+## Quick start
+
+1. Download `neha-captcha.exe` from the [latest release](https://github.com/Lukeabreu/neha-captcha/releases/latest)
+   and put it in a folder of its own (it writes its config and log next to itself).
+2. Run it. An icon appears in the tray; a `config.toml` with every setting and its default is
+   written on first start.
+3. Run the program that shows the dialog in **windowed or borderless** mode.
+4. When the dialog appears: type the answer in the panel and press Enter.
+
+The first start is unsigned, so Windows SmartScreen may ask for confirmation.
+
+If the other program runs as administrator, run neha-captcha as administrator too: Windows drops
+input sent from a normal process to an elevated one, and the panel will say so.
+
+## The panel
+
+| Element | What it does |
+| --- | --- |
+| Picture | Live crop of the dialog, refreshed every check |
+| Text field | Your answer. **Enter** sends it |
+| **SEND** | Same as Enter |
+| **✕** / **Esc** | Hides the panel until the dialog next appears |
+| `ctrl+alt+c` | Global hotkey: focuses the text field (reopens the panel if hidden) |
+| Orange line | Why a relay did not happen |
+| Footer | Running version, and a link when a newer one exists |
+
+The tray icon has **Pause / Resume**, **Open config**, **Open log** and **Quit**.
+
+## Relay modes
+
+Set with `relay` in `config.toml`.
+
+| Mode | What is sent to the other program | Use it when |
+| --- | --- | --- |
+| `paste` (default) | A click, Ctrl+A, Ctrl+V, then the submit action | The dialog's field accepts paste |
+| `type` | A click, Ctrl+A, the answer key by key, then the submit action | Paste is not accepted |
+| `focus` | Nothing. The window is brought to the front and you type there | Synthetic input is unwanted or ignored |
+
+`paste` and `type` both use synthetic input (`SendInput`), which Windows marks as injected. A
+program that rejects or polices injected input treats the two the same way. Only `focus` sends
+none: the panel then has a **GO TO WINDOW** button instead of a text field.
+
+After the answer is entered, `submit` decides what happens: `click` (the dialog's confirm
+button), `enter`, or `none`.
+
+## Configuration
+
+`config.toml`, next to the exe. Edit it and restart the app (tray › Quit, then run it again). A
+wrong value falls back to its default and is reported in the log; it never stops the app.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `interval_ms` | `500` | Time between checks |
+| `capture` | `"screen"` | `"screen"`: every monitor, sees only what is visible. `"window"`: one window, also while covered |
+| `window_title` | `""` | For `capture = "window"`: part of the window's title |
+| `search` | `"center"` | `"center"`: middle 60% of each frame. `"full"`: all of it |
+| `profiles` | `[]` | Profiles to watch; empty means all |
+| `relay` | `"paste"` | `"paste"`, `"type"` or `"focus"` |
+| `submit` | `"click"` | `"click"`, `"enter"` or `"none"` |
+| `typing` | `"scancode"` | For `relay = "type"`: `"scancode"` (US key positions) or `"unicode"` |
+| `key_delay_ms` | `30` | Pause between each click and key |
+| `paste_settle_ms` | `100` | For `paste`: wait before the clipboard is put back |
+| `hotkey` | `"ctrl+alt+c"` | Global hotkey for the panel |
+| `sound_file` | `""` | A `.wav` to use instead of the built-in alert |
+| `sound_repeat_s` | `10` | Seconds between repeats while unanswered; `0` plays once |
+| `update_check` | `true` | Look for newer releases |
+| `update_repo` | `"Lukeabreu/neha-captcha"` | Where releases are published |
+| `github_token` | `""` | Needed while `update_repo` is private |
+| `debug` | `false` | Log the match score every check and save the last frame to `debug/` |
+
+## Profiles
+
+A profile is a folder describing one dialog:
+
+```
+profiles/
+  daeva/
+    anchor.png      a crop of a part of the dialog that never changes
+    profile.toml    where things are, relative to the anchor
+    reference.png   the screenshot the numbers were measured from (optional)
+```
+
+```toml
+# profile.toml — pixels in the reference screenshot, measured from the anchor's top-left
+threshold = 0.85              # match score needed, 0..1
+dialog = [-37, -4, 234, 186]  # x, y, width, height of the area shown in the panel
+input = [55, 149]             # point to click to focus the text field
+confirm = [80, 244]           # point to click to submit
+```
+
+The `daeva` profile is built in. To add or override one, create a `profiles` folder **next to
+the exe** with the same layout; a folder there replaces the built-in profile of the same name.
+
+Making a profile:
+
+1. Take a screenshot of the dialog at the size you normally see it.
+2. Crop a distinctive, unchanging part (a title, a fixed line of text) to `anchor.png`. Avoid
+   anything that changes: the captcha image, timers, counters.
+3. Measure the three positions from the anchor's top-left corner and write `profile.toml`.
+4. Start the app with `debug = true` and open `debug/<name>.png`: the anchor is outlined in
+   green and the dialog area in yellow, with the score.
+
+## Updates
+
+Twenty seconds after it starts, and every six hours, the app asks GitHub for the newest release
+of `update_repo`. When there is a newer one, a tray notification appears, the tray menu gains a
+**Get vX.Y.Z** item and the panel footer shows a link. Nothing is downloaded or installed for
+you: the link opens the release page, and you replace the exe yourself.
+
+Releases of a **private** repository need a token. Create a fine-grained GitHub token with
+read-only *Contents* access to the repository and put it in `config.toml`:
+
+```toml
+github_token = "github_pat_..."
+```
+
+or set the `NEHA_CAPTCHA_GITHUB_TOKEN` environment variable. A public repository needs none.
+Set `update_check = false` to turn the check off.
+
+## Troubleshooting
+
+**The dialog is on screen and nothing happens.** Set `debug = true`, restart, and look at the
+log: each check prints `score` and scale. A score well below `0.85` means the anchor does not
+look like your dialog (different language, UI skin or rendering); make your own `anchor.png`
+from a screenshot of your screen and put the profile next to the exe. If the dialog sits near a
+screen edge, set `search = "full"`.
+
+**It only works while the window is visible.** That is `capture = "screen"`. Set
+`capture = "window"` and `window_title` to part of the window's title to watch it while covered.
+A minimised window cannot be captured.
+
+**The panel says "could not focus the window".** Windows refused to bring the other window
+forward, or something still covers the dialog's text field. Nothing was typed.
+
+**The panel says "run neha-captcha as administrator".** The other program is elevated.
+
+**The panel says "the dialog is not on screen right now".** The dialog was not found on the
+latest check, so nothing was sent. If it is still there, press Enter again.
+
+**The old clipboard content was pasted instead of the answer.** The other program reads the
+clipboard slowly; raise `paste_settle_ms`.
+
+**The answer comes out in the wrong case or with wrong symbols in `type` mode.** `scancode`
+typing assumes a US key layout; use `typing = "unicode"`.
+
+**No tray icon, nothing in the log.** Another copy is already running (only one is allowed).
+
+**The panel does not appear over the other program.** Exclusive fullscreen hides every other
+window; use borderless or windowed mode.
+
+## Limits
+
+- Windows 10/11, 64-bit only.
+- Exclusive-fullscreen programs cannot show the panel on top and cannot be captured in `window`
+  mode.
+- A program protected against synthetic input may ignore or act on the `paste` and `type`
+  relays. That is between you and that program's rules; `focus` mode sends no input.
+- `window` capture assumes the target is DPI aware.
+- The exe is not code signed.
+
+## Where the data lives
+
+Everything is next to the exe:
+
+| File | What |
+| --- | --- |
+| `config.toml` | Settings |
+| `neha-captcha.log` | Detection and relay events, rotated at 1 MB (the typed answer is never logged) |
+| `profiles/` | Your own profiles (optional) |
+| `debug/` | Last frame per profile, only with `debug = true` |
+
+## Project layout
+
+```
+src/neha_captcha/
+  app.py          wiring: threads, tray, self-check
+  config.py       config.toml
+  profiles.py     profile loading and geometry
+  detect.py       multi-scale template matching, presence debounce
+  capture.py      screen and window sources
+  watcher.py      one tick: grab, match, emit events
+  controller.py   events and panel actions -> sound, panel, relay
+  relay.py        the answer relay sequence
+  panel.py        the Tk panel
+  theme.py        colours and type
+  update.py       release check
+  keys.py         scan codes, hotkey parsing
+  win32/          SendInput, windows, clipboard, hotkey, sound (ctypes only)
+profiles/daeva/   the built-in profile
+tests/            pytest; tests/test_win32.py runs only on Windows
+```
+
+Everything outside `win32/` runs on macOS and Linux too, which is where most of the tests run
+during development. The Windows-only tests drive a real text field with real input in CI.
+
+## Development
+
+```sh
+python -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt     # Windows: .venv\Scripts\pip
+.venv/bin/python -m pytest -q
+.venv/bin/python scripts/preview_panel.py panel.png   # render the panel to a picture
+```
+
+`python run.py` starts the app (Windows). `python run.py --selfcheck` loads the config and
+profiles, captures one frame, runs detection, builds the panel and the tray icon, then exits
+with 0 or 1; CI runs it against the built exe.
+
+## Releasing
+
+1. Set the version in `pyproject.toml` and `src/neha_captcha/__init__.py`.
+2. Merge to `main`, then tag: `git tag -a v0.2.0 -m "neha-captcha v0.2.0" && git push origin v0.2.0`.
+3. The **build** workflow tests on `windows-latest`, builds the exe with PyInstaller, self-checks
+   it, and attaches it to a GitHub Release for the tag. A tag that does not match the version in
+   the code fails the build.

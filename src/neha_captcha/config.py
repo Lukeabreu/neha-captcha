@@ -18,6 +18,9 @@ class Config:
     hotkey: str = "ctrl+alt+c"
     sound_file: str = ""
     sound_repeat_s: int = 10
+    update_check: bool = True
+    update_repo: str = "Lukeabreu/neha-captcha"
+    github_token: str = ""
     debug: bool = False
 
 
@@ -64,6 +67,15 @@ sound_file = ""
 
 # Seconds between repeats of the alert while unanswered. 0 plays it once.
 sound_repeat_s = 10
+
+# Look for a newer release on GitHub (20 seconds after start, then every six
+# hours). Nothing is downloaded: the panel and the tray menu link to it.
+update_check = true
+update_repo = "Lukeabreu/neha-captcha"
+
+# Needed while update_repo is private: a GitHub token that can read it. The
+# NEHA_CAPTCHA_GITHUB_TOKEN environment variable works too.
+github_token = ""
 
 # true logs the match score every check and saves the last frame to debug/.
 debug = false
@@ -118,7 +130,7 @@ def _problem(key: str, value: object) -> str | None:
         if value < _MINIMUMS[key]:
             return f"is below {_MINIMUMS[key]}"
         return None
-    if key == "debug":
+    if key in ("debug", "update_check"):
         return None if isinstance(value, bool) else "is not true or false"
     if key == "profiles":
         if isinstance(value, list) and all(isinstance(item, str) for item in value):

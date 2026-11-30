@@ -27,9 +27,26 @@ jobs:
       - name: Test
         run: python -m pytest -q -rs
 
+      - name: Tag matches the version in the code
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $version = python -c "import sys; sys.path.insert(0, 'src'); import neha_captcha; print(neha_captcha.__version__)"
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { Write-Error "tag $env:GITHUB_REF_NAME does not match version $version"; exit 1 }
+
+      - name: Render the panel
+        run: python scripts/preview_panel.py panel-preview.png
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: panel-preview
+          path: panel-preview.png
+          if-no-files-found: error
+
       - name: Build exe
         run: >
           pyinstaller --noconfirm --onefile --windowed --name neha-captcha
+          --icon assets/icon.ico
           --paths src
           --add-data "profiles;profiles"
           --add-data "assets;assets"

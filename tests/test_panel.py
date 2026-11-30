@@ -115,3 +115,56 @@ def test_screen_rect_is_known_only_while_shown(tk_root):
     assert rect.w > 0 and rect.h > 0 and rect.y >= 0
     p.hide()
     assert p.screen_rect() is None
+
+
+def spaced(text):
+    return text.replace("\u200a", "")
+
+
+def test_title_is_an_uppercase_eyebrow(tk_root):
+    p, _ = make(tk_root)
+    p.show("daeva")
+    assert spaced(p.title.cget("text")) == "DAEVA"
+
+
+def test_send_button_submits_the_typed_text(tk_root):
+    p, events = make(tk_root)
+    p.show("daeva")
+    p.entry.insert(0, "jrvlv")
+    p.send_button.invoke()
+    assert events["submit"] == ["jrvlv"]
+
+
+def test_focus_mode_has_no_send_button(tk_root):
+    p, _ = make(tk_root, "focus")
+    assert p.send_button is None
+
+
+def test_footer_shows_the_version(tk_root):
+    p = Panel(tk_root, "paste", lambda a: None, lambda: None, lambda: None, version="0.2.0")
+    assert p.version_label.cget("text") == "v0.2.0"
+
+
+def test_update_notice_appears_is_clickable_and_can_be_cleared(tk_root):
+    clicks = []
+    p, _ = make(tk_root)
+    assert p.update_label.cget("text") == ""
+    p.set_update("v0.3.0 available", lambda: clicks.append(1))
+    p.show("daeva")
+    tk_root.update()
+    assert p.update_label.cget("text") == "v0.3.0 available"
+    p.update_label.event_generate("<Button-1>")
+    tk_root.update()
+    assert clicks == [1]
+    p.set_update(None)
+    p.update_label.event_generate("<Button-1>")
+    tk_root.update()
+    assert p.update_label.cget("text") == "" and clicks == [1]
+
+
+def test_panel_uses_the_shared_theme_colours(tk_root):
+    from neha_captcha import theme
+
+    p, _ = make(tk_root)
+    assert p.card.cget("bg") == theme.PANEL and p.send_button.cget("bg") == theme.BRAND
+    assert p.entry.cget("highlightcolor") == theme.BRAND

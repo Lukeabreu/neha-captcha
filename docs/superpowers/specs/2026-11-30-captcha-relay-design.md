@@ -27,7 +27,7 @@ The person always solves the captcha. The tool only notifies and relays.
 ## Non-goals
 
 - macOS or Linux support.
-- An installer, auto-update, or code signing.
+- An installer, installing updates automatically, or code signing.
 - A settings window. Configuration is a text file.
 
 ## Anti-goals
@@ -244,6 +244,26 @@ pytest, run on macOS and in CI:
   `neha-captcha.exe` attached
 
 Python 3.12, dependencies pinned in `requirements.txt`.
+
+### Appearance
+
+The panel uses the dark palette and type of vibe-coder-deck (black, `#1f2023`
+card, `#8b7bff` brand, `#f5c542` highlight; small upper-case letter-spaced
+labels): a card with a one-pixel border, a status dot and the profile name as
+an eyebrow, the picture, the answer field with a brand-coloured focus ring
+next to a SEND button, a hint line, the message line, and a footer with the
+running version. Corners are rounded on Windows 11. The exe and the tray use
+the same icon, drawn in code.
+
+### Update check
+
+Twenty seconds after start and every six hours the app asks the GitHub API for
+the newest release of `update_repo` and compares its tag with the running
+version. A newer one produces a tray notification, a "Get vX.Y.Z" tray menu
+item and a link in the panel footer; each version is announced once. The link
+opens the release page: nothing is downloaded or installed. A private
+repository needs `github_token` (or `NEHA_CAPTCHA_GITHUB_TOKEN`); failures are
+logged once and never interrupt the app. `update_check = false` turns it off.
 
 ### Elevation
 

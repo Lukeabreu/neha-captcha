@@ -38,6 +38,8 @@ def test_overrides_are_read(tmp_path):
         ("paste_settle_ms = -5", "paste_settle_ms"),
         ("debug = 1", "debug"),
         ('profiles = "daeva"', "profiles"),
+        ('update_check = "yes"', "update_check"),
+        ("github_token = 5", "github_token"),
     ],
 )
 def test_invalid_value_falls_back_with_warning(tmp_path, line, key):
@@ -77,3 +79,14 @@ def test_window_capture_with_a_title_is_kept(tmp_path):
     (tmp_path / "config.toml").write_text('capture = "window"\nwindow_title = "game"\n')
     cfg, warnings = load_config(tmp_path / "config.toml")
     assert cfg.capture == "window" and warnings == []
+
+
+def test_update_settings_default_to_checking_this_project(tmp_path):
+    cfg, _ = load_config(tmp_path / "config.toml")
+    assert cfg.update_check is True and cfg.update_repo == "Lukeabreu/neha-captcha" and cfg.github_token == ""
+
+
+def test_update_settings_are_read(tmp_path):
+    (tmp_path / "config.toml").write_text('update_check = false\ngithub_token = "abc"\n')
+    cfg, warnings = load_config(tmp_path / "config.toml")
+    assert cfg.update_check is False and cfg.github_token == "abc" and warnings == []

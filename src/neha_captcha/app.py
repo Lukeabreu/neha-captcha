@@ -4,11 +4,13 @@ import queue
 import sys
 import threading
 import time
+import webbrowser
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 import cv2
 
+from . import __version__
 from .capture import Frame, ScreenSource, WindowSource
 from .config import Config, load_config
 from .controller import Controller
@@ -18,6 +20,7 @@ from .keys import parse_hotkey
 from .paths import app_dir, resource_dir
 from .profiles import Profile, Rect, load_profiles
 from .relay import focus_target, relay_answer
+from .update import Release, check_for_update, poll_updates
 from .watcher import Watcher
 
 APP_NAME = "neha-captcha"
@@ -61,11 +64,19 @@ def select_profiles(
 class ActionPump:
     """Runs queued work on the Tk thread. One failing action never stops the rest."""
 
-    def __init__(self, actions: queue.Queue, controller, log: logging.Logger, on_pause_changed=lambda: None) -> None:
+    def __init__(
+        self,
+        actions: queue.Queue,
+        controller,
+        log: logging.Logger,
+        on_pause_changed=lambda: None,
+        on_update=lambda release: None,
+    ) -> None:
         self._actions = actions
         self._controller = controller
         self._log = log
         self._on_pause_changed = on_pause_changed
+        self._on_update = on_update
 
     def process(self) -> bool:
         """False once quit was requested."""
@@ -85,6 +96,8 @@ class ActionPump:
                     self._controller.paused = not self._controller.paused
                     self._log.info("paused" if self._controller.paused else "resumed")
                     self._on_pause_changed()
+                elif kind == "update":
+                    self._on_update(payload)
             except Exception:
                 self._log.exception("%s action failed", kind)
 
@@ -163,7 +176,11 @@ def _selfcheck_windows_parts(frames: list[Frame]) -> None:
     root = tk.Tk()
     try:
         root.withdraw()
-        panel = Panel(root, "paste", lambda answer: None, lambda: None, lambda: None, windows.show_no_activate)
+        panel = Panel(
+            root, "paste", lambda answer: None, lambda: None, lambda: None,
+            _show_hook(windows), version=__version__, hotkey="ctrl+alt+c",
+        )
+        panel.set_update("v9.9.9 available", lambda: None)
         panel.show("selfcheck")
         if frames:
             panel.update_image(frames[0].image[:186, :234])
@@ -171,7 +188,15 @@ def _selfcheck_windows_parts(frames: list[Frame]) -> None:
         panel.hide()
     finally:
         root.destroy()
-    _tray_icon(queue.Queue(), None, Path("config.toml"), Path(LOG_NAME))
+    _tray_icon(queue.Queue(), None, Path("config.toml"), Path(LOG_NAME), {"release": None})
+
+
+def _show_hook(windows):
+    def hook(hwnd: int) -> None:
+        windows.show_no_activate(hwnd)
+        windows.round_corners(hwnd)
+
+    return hook
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -189,10 +214,11 @@ def _run() -> int:
 
     from .panel import Panel
     from .win32 import sound
+    from .win32 import windows as windows_api
     from .win32.clipboard import Clipboard
     from .win32.hotkey import HotkeyThread
     from .win32.input import Input
-    from .win32.windows import Windows, set_dpi_aware, show_no_activate, single_instance, virtual_desktop
+    from .win32.windows import Windows, set_dpi_aware, single_instance, virtual_desktop
 
     set_dpi_aware()
     if not single_instance(APP_NAME):
@@ -211,7 +237,10 @@ def _run() -> int:
     if not profiles:
         log.error("no profiles to watch, exiting")
         return 1
-    log.info("started: watching %s, capture=%s, relay=%s", [p.name for p in profiles], cfg.capture, cfg.relay)
+    log.info(
+        "started v%s: watching %s, capture=%s, relay=%s",
+        __version__, [p.name for p in profiles], cfg.capture, cfg.relay,
+    )
 
     windows, inputs, clipboard = Windows(), Input(cfg.key_delay_ms), Clipboard()
     custom_sound = Path(cfg.sound_file) if cfg.sound_file else None
@@ -240,7 +269,9 @@ def _run() -> int:
         on_submit=lambda answer: controller.submit(answer),
         on_dismiss=lambda: controller.dismiss(),
         on_focus=lambda: controller.go_to_window(),
-        show_no_activate=show_no_activate,
+        show_no_activate=_show_hook(windows_api),
+        version=__version__,
+        hotkey=cfg.hotkey,
     )
     controller = Controller(
         cfg,
@@ -279,8 +310,34 @@ def _run() -> int:
     except ValueError as error:
         log.warning("%s, continuing without a hotkey", error)
 
-    icon = _tray_icon(actions, controller, config_path, base / LOG_NAME)
-    pump = ActionPump(actions, controller, log, on_pause_changed=icon.update_menu)
+    newer: dict[str, Release | None] = {"release": None}
+    icon = _tray_icon(actions, controller, config_path, base / LOG_NAME, newer)
+
+    def update_found(release: Release) -> None:
+        log.info("version %s is available: %s", release.version, release.url)
+        newer["release"] = release
+        panel.set_update(f"{release.version} available", lambda: webbrowser.open(release.url))
+        icon.update_menu()
+        try:
+            icon.notify(f"Version {release.version} is available. Open the tray menu to get it.", APP_NAME)
+        except Exception:
+            log.debug("tray notifications are not available", exc_info=True)
+
+    pump = ActionPump(actions, controller, log, on_pause_changed=icon.update_menu, on_update=update_found)
+
+    if cfg.update_check:
+        token = cfg.github_token or os.environ.get("NEHA_CAPTCHA_GITHUB_TOKEN", "")
+        threading.Thread(
+            target=poll_updates,
+            args=(
+                lambda: check_for_update(__version__, cfg.update_repo, token),
+                lambda release: actions.put(("update", release)),
+                stop,
+                log,
+            ),
+            name="updates",
+            daemon=True,
+        ).start()
 
     def drain() -> None:
         keep_running = True
@@ -320,16 +377,25 @@ def _run() -> int:
     return 0
 
 
-def _tray_icon(actions: queue.Queue, controller: Controller, config_path: Path, log_path: Path):
+def _tray_icon(
+    actions: queue.Queue, controller: Controller | None, config_path: Path, log_path: Path, newer: dict
+):
     import pystray
-    from PIL import Image, ImageDraw
 
-    image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((4, 4, 60, 60), radius=12, fill=(43, 45, 49, 255), outline=(240, 178, 50, 255), width=4)
-    draw.line((18, 34, 28, 44, 46, 20), fill=(240, 178, 50, 255), width=6, joint="curve")
+    from .icon import draw_icon
+
+    def open_release() -> None:
+        if newer["release"] is not None:
+            webbrowser.open(newer["release"].url)
 
     menu = pystray.Menu(
+        pystray.MenuItem(f"{APP_NAME} v{__version__}", None, enabled=False),
+        pystray.MenuItem(
+            lambda item: f"Get {newer['release'].version}" if newer["release"] else "",
+            open_release,
+            visible=lambda item: newer["release"] is not None,
+        ),
+        pystray.Menu.SEPARATOR,
         pystray.MenuItem(
             lambda item: "Resume" if controller is not None and controller.paused else "Pause",
             lambda: actions.put(("pause", None)),
@@ -338,4 +404,4 @@ def _tray_icon(actions: queue.Queue, controller: Controller, config_path: Path, 
         pystray.MenuItem("Open log", lambda: os.startfile(log_path)),
         pystray.MenuItem("Quit", lambda: actions.put(("quit", None))),
     )
-    return pystray.Icon(APP_NAME, image, APP_NAME, menu)
+    return pystray.Icon(APP_NAME, draw_icon(64), APP_NAME, menu)

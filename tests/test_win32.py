@@ -23,6 +23,7 @@ from neha_captcha.win32.windows import (
     Windows,
     capture_window,
     find_window_by_title,
+    round_corners,
     set_dpi_aware,
     show_no_activate,
     single_instance,
@@ -214,3 +215,13 @@ def test_a_failed_send_mid_combo_still_releases_the_held_key(monkeypatch):
     with pytest.raises(OSError):
         Input(0).key_combo("ctrl", "v")
     assert sent[0] == (0x11, False) and (0x11, True) in sent
+
+
+def test_round_corners_is_harmless_on_any_window(tk_root):
+    top = tk.Toplevel(tk_root)
+    top.overrideredirect(True)
+    top.geometry("200x100+300+300")
+    pump(tk_root, 0.2)
+    round_corners(int(top.wm_frame(), 16))
+    pump(tk_root, 0.1)
+    assert top.winfo_exists()

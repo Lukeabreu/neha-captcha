@@ -148,3 +148,22 @@ def test_pump_toggles_pause_and_reports_the_new_state():
 def test_pump_returns_false_on_quit_and_leaves_later_actions():
     pump, controller, _ = pump_with(("quit", None), ("hotkey", None))
     assert pump.process() is False and controller.seen == []
+
+
+def test_pump_hands_an_update_to_its_callback():
+    from neha_captcha.update import Release
+
+    actions = queue.Queue()
+    actions.put(("update", Release("v0.2.0", "u")))
+    seen = []
+    pump = ActionPump(actions, FakeController(), logging.getLogger("t"), on_update=seen.append)
+    assert pump.process() is True and seen == [Release("v0.2.0", "u")]
+
+
+def test_version_is_the_same_everywhere():
+    import tomllib
+
+    import neha_captcha
+
+    project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
+    assert project["version"] == neha_captcha.__version__ == "0.2.0"
