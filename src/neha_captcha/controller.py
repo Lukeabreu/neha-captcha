@@ -1,3 +1,4 @@
+import itertools
 import logging
 import time
 from collections.abc import Callable
@@ -45,15 +46,23 @@ class Controller:
         focus: Callable[[Detection], RelayResult],
         clock: Callable[[], float] = time.monotonic,
         log: logging.Logger | None = None,
+        interact: Callable[[dict, Detection], RelayResult] | None = None,
+        on_frame: Callable[[int | None, Detection | None], None] | None = None,
+        web_status: Callable[[str], None] | None = None,
     ) -> None:
         self._cfg = cfg
         self._panel = panel
         self._play_sound = play_sound
         self._relay = relay
         self._focus = focus
+        self._interact = interact
+        self._on_frame = on_frame or (lambda frame_id, detection: None)
+        self._web_status = web_status or (lambda status: None)
         self._clock = clock
         self._log = log or logging.getLogger(__name__)
         self._alert = AlertTimer(cfg.sound_repeat_s)
+        self._frame_ids = itertools.count(1)
+        self._frame_id: int | None = None
         self._current: Detection | None = None
         # False while the dialog was not seen on the latest tick; nothing is
         # relayed then, since it may already have closed.
@@ -78,6 +87,8 @@ class Controller:
             if isinstance(event, Missed):
                 if self._current is not None and self._current.profile_name == event.profile_name:
                     self._seen = False
+                    self._frame_id = None
+                    self._on_frame(None, None)
             elif isinstance(event, Gone):
                 if self._current is not None and self._current.profile_name == event.profile_name:
                     self._log.info("%s gone", event.profile_name)
@@ -107,6 +118,36 @@ class Controller:
             return
         self._log.info("relay result: %s", result.value)
         self._finish(result, clear=True)
+
+    def web_input(self, command: dict) -> None:
+        if (
+            self._current is None
+            or not self._seen
+            or command.get("frame_id") != self._frame_id
+            or self._frame_id is None
+        ):
+            self._web_status("stale")
+            return
+        if self._cfg.relay == "focus":
+            self._web_status("focus_mode")
+            return
+        kind = command.get("type")
+        try:
+            if kind == "answer":
+                result = self._relay(command["answer"], self._current)
+            elif kind in {"click", "drag"} and self._interact is not None:
+                result = self._interact(command, self._current)
+            else:
+                self._web_status("invalid")
+                return
+        except Exception:
+            self._log.exception("web relay failed")
+            self._web_status("error")
+            return
+        self._log.info("web relay result: %s", result.value)
+        if kind == "answer":
+            self._finish(result, clear=True)
+        self._web_status(result.value)
 
     def go_to_window(self) -> None:
         if self._current is None:
@@ -150,6 +191,8 @@ class Controller:
         )
         self._current = detection
         self._seen = True
+        self._frame_id = next(self._frame_ids)
+        self._on_frame(self._frame_id, detection)
         self._dismissed = False
         self._alert.appeared(self._clock())
         self._play_sound()
@@ -159,6 +202,8 @@ class Controller:
     def _refresh(self, detection: Detection) -> None:
         self._current = detection
         self._seen = True
+        self._frame_id = next(self._frame_ids)
+        self._on_frame(self._frame_id, detection)
         if self._dismissed:
             return
         self._panel.update_image(detection.crop)
@@ -167,6 +212,8 @@ class Controller:
 
     def _forget(self) -> None:
         self._current = None
+        self._frame_id = None
+        self._on_frame(None, None)
         self._dismissed = False
         self._alert.gone()
         if self._panel.visible:

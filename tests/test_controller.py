@@ -53,6 +53,9 @@ class Rig:
         self.relayed = []
         self.targets = []
         self.focused = []
+        self.web_commands = []
+        self.web_statuses = []
+        self.web_frames = []
         self.now = 0.0
         self.result = result
         self.c = Controller(
@@ -63,6 +66,11 @@ class Rig:
             focus=self._focus,
             clock=lambda: self.now,
             log=logging.getLogger("test"),
+            interact=self._interact,
+            on_frame=lambda frame_id, detection: self.web_frames.append(
+                (frame_id, detection.profile_name if detection else None)
+            ),
+            web_status=self.web_statuses.append,
         )
 
     def _sound(self):
@@ -75,6 +83,10 @@ class Rig:
 
     def _focus(self, detection):
         self.focused.append(detection.placement)
+        return self.result
+
+    def _interact(self, command, detection):
+        self.web_commands.append((command, detection.placement))
         return self.result
 
 
@@ -306,3 +318,51 @@ def test_relay_gets_the_window_the_dialog_was_captured_from():
     rig.c.handle([Appeared(Detection("daeva", PL, det().crop, 0.99, 1.0, hwnd=42))])
     rig.c.submit("jrvlv")
     assert rig.targets == [42]
+
+
+def test_web_frames_get_fresh_ids_and_commands_use_the_latest_detection():
+    rig = Rig()
+    rig.c.handle([Appeared(det())])
+    rig.c.web_input({"type": "click", "frame_id": 1, "x": 0.2, "y": 0.3})
+    moved = Detection("daeva", Placement(Rect(5, 5, 10, 10), Point(300, 400), Point(310, 500)), det().crop, 0.99, 1.0)
+    rig.c.handle([Updated(moved)])
+    rig.c.web_input({"type": "click", "frame_id": 2, "x": 0.2, "y": 0.3})
+    assert [command[1] for command in rig.web_commands] == [PL, moved.placement]
+    assert rig.web_frames[:2] == [(1, "daeva"), (2, "daeva")]
+    assert rig.web_statuses == ["sent", "sent"]
+
+
+def test_web_command_for_an_old_frame_is_rejected_after_the_dialog_moves():
+    rig = Rig()
+    rig.c.handle([Appeared(det()), Updated(det())])
+    rig.c.web_input({"type": "click", "frame_id": 1, "x": 0.2, "y": 0.3})
+    assert rig.web_commands == [] and rig.web_statuses == ["stale"]
+
+
+def test_web_command_is_rejected_when_the_latest_check_missed_or_went_gone():
+    rig = Rig()
+    rig.c.handle([Appeared(det()), Missed("daeva")])
+    rig.c.web_input({"type": "click", "frame_id": 1, "x": 0.2, "y": 0.3})
+    rig.c.handle([Updated(det())])
+    rig.c.handle([Gone("daeva")])
+    rig.c.web_input({"type": "click", "frame_id": 2, "x": 0.2, "y": 0.3})
+    assert rig.web_commands == [] and rig.web_statuses == ["stale", "stale"]
+    assert rig.web_frames[-1] == (None, None)
+
+
+def test_web_answer_uses_the_existing_relay_without_logging_the_answer(caplog):
+    caplog.set_level(logging.DEBUG)
+    rig = Rig()
+    rig.c.handle([Appeared(det())])
+    rig.c.web_input({"type": "answer", "frame_id": 1, "answer": "jrvlv"})
+    assert rig.relayed == [("jrvlv", PL)] and rig.web_statuses == ["sent"]
+    assert "jrvlv" not in caplog.text
+
+
+def test_focus_mode_keeps_the_web_view_read_only():
+    rig = Rig(cfg=Config(relay="focus"))
+    rig.c.handle([Appeared(det())])
+    rig.c.web_input({"type": "answer", "frame_id": 1, "answer": "jrvlv"})
+    rig.c.web_input({"type": "click", "frame_id": 1, "x": 0.2, "y": 0.3})
+    assert rig.relayed == [] and rig.web_commands == []
+    assert rig.web_statuses == ["focus_mode", "focus_mode"]

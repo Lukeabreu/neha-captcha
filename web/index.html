@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>neha-captcha — interactive view</title>
+<style>
+  :root { color-scheme: dark; --bg: #111214; --panel: #1d1e22; --edge: #303137;
+          --text: #f4f4f5; --muted: #a1a1aa; --brand: #8b7bff; --error: #f5a542; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px;
+         background: var(--bg); color: var(--text); font: 14px/1.5 "Segoe UI", system-ui, sans-serif; }
+  main { width: min(100%, 560px); padding: 22px; border: 1px solid var(--edge); border-radius: 14px;
+         background: var(--panel); box-shadow: 0 18px 60px #0006; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+  h1 { margin: 0; font-size: 18px; }
+  .local { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .09em; }
+  .stage { position: relative; display: grid; place-items: center; min-height: 190px; overflow: auto;
+           padding: 12px; border: 1px solid var(--edge); border-radius: 9px; background: #0b0b0d; }
+  canvas { display: block; max-width: 100%; height: auto; cursor: crosshair; touch-action: none;
+           user-select: none; -webkit-user-select: none; }
+  canvas[hidden] { display: none; }
+  #empty { margin: 28px 12px; color: var(--muted); text-align: center; }
+  .help { margin: 12px 0 18px; color: var(--muted); font-size: 13px; }
+  form { display: flex; gap: 9px; align-items: end; }
+  .field { flex: 1; }
+  label { display: block; margin-bottom: 6px; color: var(--muted); font-size: 12px; }
+  input { width: 100%; min-height: 42px; padding: 9px 12px; border: 1px solid var(--edge); border-radius: 7px;
+          background: #121316; color: var(--text); font: inherit; }
+  button { min-height: 42px; padding: 9px 20px; border: 1px solid var(--brand); border-radius: 7px;
+           background: var(--brand); color: white; font: 600 13px inherit; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
+  input:focus-visible, button:focus-visible { outline: 3px solid #b9afff; outline-offset: 3px; }
+  #status { min-height: 21px; margin: 13px 0 0; color: var(--muted); }
+  #status.error { color: var(--error); }
+  @media (max-width: 480px) { body { padding: 10px; } main { padding: 15px; } header { align-items: start; } }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Interactive captcha</h1><span class="local">This computer only</span></header>
+  <div class="stage">
+    <canvas id="captcha" width="234" height="186" hidden
+            aria-label="Current captcha dialog" aria-describedby="interaction-help"></canvas>
+    <p id="empty">Waiting for a captcha to appear on screen…</p>
+  </div>
+  <p class="help" id="interaction-help">Click or drag on the picture to interact with the original dialog. You can also type the answer below and send it.</p>
+  <form id="answer-form">
+    <div class="field">
+      <label for="answer">Captcha answer</label>
+      <input id="answer" name="answer" type="text" maxlength="128" autocomplete="off" autocapitalize="off" spellcheck="false" disabled>
+    </div>
+    <button id="send" type="submit" disabled>Send</button>
+  </form>
+  <p id="status" role="status" aria-live="polite">Connecting…</p>
+</main>
+<script>
+(() => {
+  'use strict';
+  const canvas = document.getElementById('captcha');
+  const context = canvas.getContext('2d');
+  const empty = document.getElementById('empty');
+  const form = document.getElementById('answer-form');
+  const answer = document.getElementById('answer');
+  const send = document.getElementById('send');
+  const status = document.getElementById('status');
+  let socket = null;
+  let currentFrame = 0;
+  let newestFrame = 0;
+  let pendingFrame = 0;
+  let connected = false;
+  let retry = 500;
+  let reconnectTimer = null;
+  let decoding = Promise.resolve();
+  let gesture = null;
+  let answerPending = false;
+
+  if (!context || !window.WebSocket || !window.createImageBitmap) {
+    status.textContent = 'This browser cannot show the interactive view. Use the desktop panel instead.';
+    status.classList.add('error');
+    empty.textContent = 'Interactive view unavailable.';
+    return;
+  }
+
+  function setStatus(text, error = false) {
+    status.textContent = text;
+    status.classList.toggle('error', error);
+  }
+
+  function updateControls() {
+    const enabled = connected && currentFrame > 0;
+    answer.disabled = !enabled;
+    send.disabled = !enabled || answerPending;
+  }
+
+  function waiting(message = 'Waiting for a captcha to appear on screen…') {
+    currentFrame = 0;
+    newestFrame = 0;
+    pendingFrame = 0;
+    canvas.hidden = true;
+    empty.hidden = false;
+    empty.textContent = message;
+    gesture = null;
+    updateControls();
+  }
+
+  function sendCommand(command) {
+    if (!connected || !currentFrame || socket.readyState !== WebSocket.OPEN) return false;
+    socket.send(JSON.stringify({ ...command, frame_id: currentFrame }));
+    return true;
+  }
+
+  async function showFrame(id, data) {
+    const bitmap = await createImageBitmap(new Blob([data], { type: 'image/jpeg' }));
+    if (id !== newestFrame) {
+      bitmap.close();
+      return;
+    }
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    context.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    currentFrame = id;
+    canvas.hidden = false;
+    empty.hidden = true;
+    setStatus('Live — click, drag, or send the answer.');
+    updateControls();
+  }
+
+  function received(event) {
+    if (typeof event.data === 'string') {
+      let message;
+      try { message = JSON.parse(event.data); } catch { return; }
+      if (message.type === 'frame') {
+        pendingFrame = Number(message.frame_id);
+        newestFrame = pendingFrame;
+      } else if (message.type === 'waiting') {
+        waiting();
+        setStatus('No captcha on the latest screen check.');
+      } else if (message.type === 'result') {
+        answerPending = false;
+        if (message.status === 'sent') {
+          answer.value = '';
+          setStatus('Interaction sent.');
+        } else if (message.status === 'stale') {
+          setStatus('The captcha changed. Please use the latest picture.', true);
+        } else if (message.status === 'needs_admin') {
+          setStatus('Run neha-captcha as administrator to interact with this window.', true);
+        } else if (message.status === 'focus_mode') {
+          setStatus('Focus mode is read-only. Change relay mode to send interactions.', true);
+        } else if (message.status === 'invalid') {
+          setStatus('The interaction was not valid. Please try again.', true);
+        } else {
+          setStatus('The interaction could not be sent. Check the target window.', true);
+        }
+        updateControls();
+      }
+      return;
+    }
+    const id = pendingFrame;
+    decoding = decoding.then(() => showFrame(id, event.data)).catch(() => {
+      setStatus('A frame could not be displayed. Waiting for the next one.', true);
+    });
+  }
+
+  function connect() {
+    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    socket = new WebSocket(`${protocol}//${location.host}/ws`);
+    socket.onopen = () => {
+      connected = true;
+      retry = 500;
+      setStatus('Connected. Waiting for a captcha…');
+      updateControls();
+    };
+    socket.onmessage = received;
+    socket.onclose = () => {
+      connected = false;
+      answerPending = false;
+      waiting('Reconnecting to neha-captcha…');
+      setStatus('Connection lost. Reconnecting…', true);
+      reconnectTimer = setTimeout(connect, retry);
+      retry = Math.min(retry * 2, 5000);
+    };
+    socket.onerror = () => socket.close();
+  }
+
+  function point(event) {
+    const bounds = canvas.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)),
+      y: Math.max(0, Math.min(1, (event.clientY - bounds.top) / bounds.height))
+    };
+  }
+
+  canvas.addEventListener('pointerdown', event => {
+    if (!currentFrame || event.button !== 0 || gesture) return;
+    event.preventDefault();
+    canvas.setPointerCapture(event.pointerId);
+    gesture = { id: event.pointerId, start: point(event), points: [point(event)], dragged: false };
+  });
+
+  canvas.addEventListener('pointermove', event => {
+    if (!gesture || gesture.id !== event.pointerId) return;
+    const next = point(event);
+    const start = gesture.points[0];
+    if (Math.hypot(next.x - start.x, next.y - start.y) * canvas.width > 5) gesture.dragged = true;
+    if (gesture.points.length < 64) gesture.points.push(next);
+  });
+
+  canvas.addEventListener('pointerup', event => {
+    if (!gesture || gesture.id !== event.pointerId) return;
+    const finished = gesture;
+    gesture = null;
+    if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+    const last = point(event);
+    if (finished.dragged) {
+      if (finished.points.length >= 64) finished.points[finished.points.length - 1] = last;
+      else finished.points.push(last);
+      sendCommand({ type: 'drag', points: finished.points });
+    } else {
+      sendCommand({ type: 'click', x: last.x, y: last.y });
+    }
+  });
+
+  canvas.addEventListener('pointercancel', () => { gesture = null; });
+  canvas.addEventListener('contextmenu', event => event.preventDefault());
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    const text = answer.value.trim();
+    if (!text || answerPending) return;
+    if (sendCommand({ type: 'answer', answer: text })) {
+      answerPending = true;
+      setStatus('Sending answer…');
+      updateControls();
+    }
+  });
+  window.addEventListener('pagehide', () => {
+    clearTimeout(reconnectTimer);
+    if (socket) socket.close();
+  });
+  connect();
+})();
+</script>
+</body>
+</html>

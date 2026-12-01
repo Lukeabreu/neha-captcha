@@ -28,6 +28,7 @@
 - [How it works](#how-it-works)
 - [Quick start](#quick-start)
 - [The panel](#the-panel)
+- [The interactive view](#the-interactive-view)
 - [Trying it without the real dialog](#trying-it-without-the-real-dialog)
 - [Relay modes](#relay-modes)
 - [Settings](#settings)
@@ -64,6 +65,8 @@ One Python program, shipped as a single `neha-captcha.exe`. Windows only.
   focus. A global hotkey jumps into it.
 - **Live picture.** The crop refreshes every tick, so the timer, the remaining chances and a
   refreshed captcha image stay current.
+- **Interactive desktop view.** Open a local browser page to click or drag directly on the dialog
+  picture over WebSocket, or send the answer there. The Tk panel remains available as a fallback.
 - **Three ways to answer:** paste, type key by key, or just bring the window forward and type
   there yourself.
 - **Leaves your machine as it found it.** The clipboard (text, images, file lists), the pointer
@@ -118,8 +121,29 @@ input sent from a normal process to an elevated one, and the panel will say so.
 | Orange line | Why a relay did not happen |
 | Footer | Running version, and a link when a newer one exists |
 
-The tray icon has **Settings**, **Pause / Resume**, **Open config**, **Open log** and **Quit**.
-Double-clicking it opens Settings.
+The tray icon has **Open interactive view**, **Settings**, **Pause / Resume**, **Open config**,
+**Open log** and **Quit**. Double-clicking it opens Settings.
+
+## The interactive view
+
+Tray icon › **Open interactive view** opens the same live dialog crop in your default browser.
+Click anywhere on the picture to click that point in the original dialog, or drag across the
+picture to perform a complete drag there. The answer field and **Send** use the same answer relay
+as the desktop panel.
+
+Frames are JPEG images and commands are JSON messages over a WebSocket. Coordinates are relative
+to the pictured dialog and carry a frame ID: if a newer screen check finds that the dialog moved
+or changed, an interaction based on the old picture is refused. A missed check also blocks input
+until the dialog is found again. Clicks and drags retain the foreground-window, covered-window and
+elevation checks, and restore the pointer and previous focus afterwards.
+
+The server listens only on `127.0.0.1`, on a random available port. It is not exposed to the LAN or
+the internet; there is no mobile sync or QR code yet. In `relay = "focus"` mode the page is
+read-only. If the local server cannot start, the desktop panel continues to work.
+
+This changes how the existing screenshot is presented and controlled; it does not bypass capture
+limits. A minimised window, an unavailable monitor and a hidden dialog in `capture = "screen"`
+mode still cannot provide a picture.
 
 ## Trying it without the real dialog
 
@@ -130,8 +154,10 @@ the alert and the panel. To try the whole loop, relay included, use the test pag
 2. Save [`tools/test-dialog.html`](tools/test-dialog.html) and open it in a browser, maximised.
    It shows the reference dialog with a real text field and a real Confirm button where the
    profile expects them.
-3. Within a few seconds the alert plays and the panel appears. Type anything and press Enter.
-   The bottom bar of the page reads `received #1 (confirm click): "..."` when the answer landed.
+3. Within a few seconds the alert plays and the panel appears. Type anything and press Enter, or
+   choose **Open interactive view** in the tray and send it from the browser. The bottom bar of the
+   test page reads `received #1 (confirm click): "..."` when the answer landed. You can also click
+   the pictured field and Confirm button directly, or test a drag on the original dialog.
 
 On the page, **Size** redraws the dialog at another scale, **Hide** makes the panel go away
 after about a second and a half, and **Hide now, show in 8 s** gives you time to switch to
@@ -339,7 +365,8 @@ src/neha_captcha/
   capture.py      screen and window sources
   watcher.py      one tick: grab, match, emit events
   controller.py   events and panel actions -> sound, panel, relay
-  relay.py        the answer relay sequence
+  relay.py        answer, click and drag relay sequences
+  web.py          localhost HTTP/WebSocket server
   panel.py        the Tk panel
   settings.py     the settings window
   theme.py        colours and type
@@ -347,6 +374,7 @@ src/neha_captcha/
   keys.py         scan codes, hotkey parsing
   win32/          SendInput, windows, clipboard, hotkey, sound (ctypes only)
 profiles/daeva/   the built-in profile
+web/index.html    browser client for the interactive view
 tests/            pytest; tests/test_win32.py runs only on Windows
 ```
 

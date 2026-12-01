@@ -54,6 +54,7 @@ jobs:
           --paths src
           --add-data "profiles;profiles"
           --add-data "assets;assets"
+          --add-data "web;web"
           --hidden-import pystray._win32
           run.py
 

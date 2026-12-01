@@ -281,3 +281,22 @@ def test_ensure_before_the_icon_runs_does_nothing():
     from neha_captcha.win32.tray import Icon
 
     assert Icon("neha-captcha-test", draw_icon(64), "x").ensure() == "missing"
+
+
+def test_drag_primitives_emit_absolute_move_down_and_up(monkeypatch):
+    sent = []
+    monkeypatch.setattr(input_module, "_send", lambda *events: sent.append(events[0]) or 1)
+    inp = Input(0)
+    inp._mouse_position = lambda x, y: (x + 10, y + 20, input_module.MOUSEEVENTF_ABSOLUTE)
+    inp.mouse_down(1, 2)
+    inp.mouse_move(3, 4)
+    inp.mouse_up(5, 6)
+    flags = [event.mi.dwFlags for event in sent]
+    assert flags == [
+        input_module.MOUSEEVENTF_MOVE | input_module.MOUSEEVENTF_ABSOLUTE,
+        input_module.MOUSEEVENTF_LEFTDOWN | input_module.MOUSEEVENTF_ABSOLUTE,
+        input_module.MOUSEEVENTF_MOVE | input_module.MOUSEEVENTF_ABSOLUTE,
+        input_module.MOUSEEVENTF_MOVE | input_module.MOUSEEVENTF_ABSOLUTE,
+        input_module.MOUSEEVENTF_LEFTUP | input_module.MOUSEEVENTF_ABSOLUTE,
+    ]
+    assert [(event.mi.dx, event.mi.dy) for event in sent] == [(11, 22), (11, 22), (13, 24), (15, 26), (15, 26)]

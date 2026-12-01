@@ -3,7 +3,7 @@ from fakes import FakeClipboard, FakeInput, FakeWindows
 
 from neha_captcha.config import Config
 from neha_captcha.profiles import Placement, Point, Rect
-from neha_captcha.relay import RelayResult, focus_target, relay_answer
+from neha_captcha.relay import RelayResult, focus_target, relay_answer, relay_interaction
 
 PL = Placement(Rect(0, 0, 10, 10), Point(100, 153), Point(125, 248))
 
@@ -22,6 +22,12 @@ class Rig:
             self.calls.append(("sleep", seconds))
 
         return relay_answer(answer, PL, cfg, self.inp, self.win, self.clip, sleep=sleep, **kwargs)
+
+    def interact(self, command, placement=PL, cfg=Config(), **kwargs):
+        return relay_interaction(
+            command, placement, cfg, self.inp, self.win,
+            sleep=lambda seconds: self.sleeps.append(seconds), **kwargs,
+        )
 
     @property
     def actions(self):
@@ -197,3 +203,79 @@ def test_focus_target_uses_a_known_target_window():
     rig = Rig(covered_by=55)
     assert focus_target(PL, rig.win, target=77) is RelayResult.SENT
     assert rig.actions == [("set_foreground", 77)]
+
+
+INTERACTIVE_PLACEMENT = Placement(Rect(100, 200, 201, 101), Point(100, 200), Point(300, 300))
+
+
+def test_web_click_maps_normalised_coordinates_to_the_dialog():
+    rig = Rig()
+    result = rig.interact({"type": "click", "x": 0.5, "y": 1}, INTERACTIVE_PLACEMENT)
+    assert result is RelayResult.SENT
+    assert rig.actions == [
+        ("window_at", 200, 300),
+        ("set_foreground", 77),
+        ("window_at", 200, 300),
+        ("click", 200, 300),
+        ("set_cursor_pos", 5, 6),
+        ("set_foreground", 11),
+    ]
+
+
+def test_web_drag_is_one_atomic_down_move_up_gesture():
+    rig = Rig()
+    command = {
+        "type": "drag",
+        "points": [{"x": 0, "y": 0}, {"x": 0.5, "y": 0.5}, {"x": 1, "y": 1}],
+    }
+    assert rig.interact(command, INTERACTIVE_PLACEMENT) is RelayResult.SENT
+    assert rig.actions == [
+        ("window_at", 100, 200),
+        ("set_foreground", 77),
+        ("window_at", 100, 200),
+        ("mouse_down", 100, 200),
+        ("mouse_move", 200, 250),
+        ("mouse_up", 300, 300),
+        ("set_cursor_pos", 5, 6),
+        ("set_foreground", 11),
+    ]
+
+
+def test_web_drag_releases_the_mouse_and_restores_the_desktop_after_an_error():
+    rig = Rig()
+
+    def boom(x, y):
+        raise OSError("SendInput failed")
+
+    rig.inp.mouse_move = boom
+    command = {"type": "drag", "points": [{"x": 0, "y": 0}, {"x": 0.5, "y": 0.5}, {"x": 1, "y": 1}]}
+    with pytest.raises(OSError):
+        rig.interact(command, INTERACTIVE_PLACEMENT)
+    assert ("mouse_up", 300, 300) in rig.actions
+    assert rig.actions[-2:] == [("set_cursor_pos", 5, 6), ("set_foreground", 11)]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        {"type": "click", "x": -0.1, "y": 0.5},
+        {"type": "click", "x": True, "y": 0.5},
+        {"type": "click", "x": float("nan"), "y": 0.5},
+        {"type": "drag", "points": [{"x": 0, "y": 0}]},
+    ],
+)
+def test_invalid_web_interaction_is_refused_before_focus_or_input(command):
+    rig = Rig()
+    with pytest.raises(ValueError):
+        rig.interact(command, INTERACTIVE_PLACEMENT)
+    assert rig.actions == []
+
+
+def test_web_interaction_keeps_the_elevation_and_cover_guards():
+    elevated = Rig(elevated=True)
+    assert elevated.interact({"type": "click", "x": 0, "y": 0}, INTERACTIVE_PLACEMENT) is RelayResult.NEEDS_ADMIN
+    assert not {"click", "mouse_down", "mouse_move", "mouse_up"} & set(elevated.names)
+    covered = Rig(covered_by=55, stays_covered=True)
+    result = covered.interact({"type": "click", "x": 0, "y": 0}, INTERACTIVE_PLACEMENT, target=77)
+    assert result is RelayResult.NOT_FOCUSED
+    assert not {"click", "mouse_down", "mouse_move", "mouse_up"} & set(covered.names)

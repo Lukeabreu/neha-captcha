@@ -21,9 +21,10 @@ from .detect import Match, best_match, search_region
 from .keys import parse_hotkey
 from .paths import app_dir, resource_dir
 from .profiles import Profile, Rect, load_profiles
-from .relay import focus_target, relay_answer
+from .relay import focus_target, relay_answer, relay_interaction
 from .update import Release, check_for_update, fetch_latest, is_newer, poll_updates
 from .watcher import Watcher
+from .web import WebServer
 
 APP_NAME = "neha-captcha"
 LOG_NAME = f"{APP_NAME}.log"
@@ -120,6 +121,8 @@ class ActionPump:
                     self.controller.handle(payload)
                 elif kind == "hotkey":
                     self.controller.hotkey()
+                elif kind == "web_input":
+                    self.controller.web_input(payload)
                 elif kind == "pause":
                     self.controller.paused = not self.controller.paused
                     self._log.info("paused" if self.controller.paused else "resumed")
@@ -220,6 +223,8 @@ def selfcheck(app_directory: Path, resource_directory: Path, source=None) -> int
             raise RuntimeError("the bundled profiles are missing")
         if not (resource_directory / "assets" / "alert.wav").is_file():
             raise RuntimeError("the bundled alert sound is missing")
+        if not (resource_directory / "web" / "index.html").is_file():
+            raise RuntimeError("the bundled interactive view is missing")
         watcher = build_watcher(cfg, bundled, None, log)
         if source is not None:
             watcher.source = source
@@ -359,6 +364,11 @@ class App:
         self.controller: Controller | None = None
         self.watcher: Watcher | None = None
         self.settings = None
+        self.web = WebServer(
+            self.resources / "web" / "index.html",
+            lambda command: self.actions.put(("web_input", command)),
+            self.log,
+        )
 
         self.icon = self._tray_icon()
         self._tray_keeper = TrayKeeper(self.icon, log)
@@ -387,6 +397,12 @@ class App:
 
         self.cfg = cfg
         self.log.setLevel(logging.DEBUG if cfg.debug else logging.INFO)
+        if self.web.url is None:
+            try:
+                self.web.start()
+                self.log.info("interactive view: %s", self.web.url)
+            except Exception:
+                self.log.exception("interactive view is unavailable; the desktop panel still works")
         profiles = select_profiles(self.resources / "profiles", self.base / "profiles", cfg.profiles, self.log)
         if not profiles:
             self.log.error("no profiles to watch")
@@ -419,6 +435,12 @@ class App:
                 restore_to=self._last_external or None, target=detection.hwnd,
             ),
             focus=lambda detection: focus_target(detection.placement, self._windows, target=detection.hwnd),
+            interact=lambda command, detection: relay_interaction(
+                command, detection.placement, cfg, inputs, self._windows,
+                restore_to=self._last_external or None, target=detection.hwnd,
+            ),
+            on_frame=self._publish_web_frame,
+            web_status=self.web.result,
             log=self.log,
         )
         self.controller.paused = was_paused
@@ -480,6 +502,7 @@ class App:
         if self._hotkey is not None:
             self._hotkey.stop()
             self._hotkey = None
+        self.web.stop()
         try:
             self.root.destroy()
         except Exception:
@@ -513,6 +536,16 @@ class App:
     def _show_update_notice(self) -> None:
         release = self._newer
         self.panel.set_update(f"{release.version} available", lambda: webbrowser.open(release.url))
+
+    def _publish_web_frame(self, frame_id: int | None, detection) -> None:
+        try:
+            self.web.publish(frame_id, detection)
+        except Exception:
+            self.log.exception("could not publish the interactive frame")
+
+    def _open_web(self) -> None:
+        if self.web.url is not None:
+            webbrowser.open(self.web.url)
 
     def _panel_shown(self, hwnd: int) -> None:
         self._win.show_no_activate(hwnd)
@@ -598,6 +631,7 @@ class App:
                 visible=lambda item: self._newer is not None,
             ),
             pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Open interactive view", self._open_web),
             pystray.MenuItem("Settings", lambda: self.actions.put(("settings", None)), default=True),
             pystray.MenuItem(lambda item: "Resume" if paused() else "Pause", lambda: self.actions.put(("pause", None))),
             pystray.MenuItem("Open config", lambda: os.startfile(self.config_path)),

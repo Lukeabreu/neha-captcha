@@ -98,7 +98,7 @@ class Input:
     def set_cursor_pos(self, x: int, y: int) -> None:
         user32.SetCursorPos(x, y)
 
-    def click(self, x: int, y: int) -> None:
+    def _mouse_position(self, x: int, y: int) -> tuple[int, int, int]:
         ax, ay = to_absolute(
             x,
             y,
@@ -107,9 +107,26 @@ class Input:
             user32.GetSystemMetrics(SM_CXVIRTUALSCREEN),
             user32.GetSystemMetrics(SM_CYVIRTUALSCREEN),
         )
-        position = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK
+        return ax, ay, MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK
+
+    def click(self, x: int, y: int) -> None:
+        ax, ay, position = self._mouse_position(x, y)
         self._emit(_mouse(MOUSEEVENTF_MOVE | position, ax, ay))
         self._emit(_mouse(MOUSEEVENTF_LEFTDOWN | position, ax, ay))
+        self._emit(_mouse(MOUSEEVENTF_LEFTUP | position, ax, ay))
+
+    def mouse_down(self, x: int, y: int) -> None:
+        ax, ay, position = self._mouse_position(x, y)
+        self._emit(_mouse(MOUSEEVENTF_MOVE | position, ax, ay))
+        self._emit(_mouse(MOUSEEVENTF_LEFTDOWN | position, ax, ay))
+
+    def mouse_move(self, x: int, y: int) -> None:
+        ax, ay, position = self._mouse_position(x, y)
+        self._emit(_mouse(MOUSEEVENTF_MOVE | position, ax, ay))
+
+    def mouse_up(self, x: int, y: int) -> None:
+        ax, ay, position = self._mouse_position(x, y)
+        self._emit(_mouse(MOUSEEVENTF_MOVE | position, ax, ay))
         self._emit(_mouse(MOUSEEVENTF_LEFTUP | position, ax, ay))
 
     def key_combo(self, *keys: str) -> None:

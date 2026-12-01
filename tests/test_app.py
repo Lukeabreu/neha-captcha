@@ -119,6 +119,9 @@ class FakeController:
     def hotkey(self):
         self.seen.append(("hotkey",))
 
+    def web_input(self, command):
+        self.seen.append(("web_input", command))
+
 
 def pump_with(*items):
     actions = queue.Queue()
@@ -169,7 +172,7 @@ def test_version_is_the_same_everywhere():
     import neha_captcha
 
     project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
-    assert project["version"] == neha_captcha.__version__ == "0.3.5"
+    assert project["version"] == neha_captcha.__version__ == "0.4.0"
 
 
 def test_check_update_now_logs_a_newer_release(tmp_path):
@@ -345,3 +348,10 @@ def test_tray_keeper_survives_an_error_from_the_icon(caplog):
     for now in (0.0, 1.0, 2.0, 3.0):
         keeper.tick(now)
     assert caplog.text.count("shell is restarting") == 1
+
+
+def test_pump_runs_web_input_on_the_tk_action_queue():
+    command = {"type": "click", "frame_id": 1, "x": 0.2, "y": 0.3}
+    pump, controller, _ = pump_with(("web_input", command))
+    assert pump.process() is True
+    assert controller.seen == [("web_input", command)]

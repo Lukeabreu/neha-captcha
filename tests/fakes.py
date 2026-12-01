@@ -12,6 +12,15 @@ class FakeInput:
     def click(self, x, y):
         self.calls.append(("click", x, y))
 
+    def mouse_down(self, x, y):
+        self.calls.append(("mouse_down", x, y))
+
+    def mouse_move(self, x, y):
+        self.calls.append(("mouse_move", x, y))
+
+    def mouse_up(self, x, y):
+        self.calls.append(("mouse_up", x, y))
+
     def key_combo(self, *keys):
         self.calls.append(("key_combo", *keys))
 
