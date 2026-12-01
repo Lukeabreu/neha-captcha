@@ -110,7 +110,7 @@ def test_panel_show_does_not_take_the_foreground(tk_root):
     other.focus_force()
     pump(tk_root, 0.5)
     before = Windows().foreground()
-    panel = Panel(tk_root, "paste", lambda a: None, lambda: None, lambda: None, show_no_activate=show_no_activate)
+    panel = Panel(tk_root, lambda: None, lambda: None, show_no_activate=show_no_activate)
     panel.show("daeva")
     pump(tk_root, 0.5)
     assert Windows().foreground() == before

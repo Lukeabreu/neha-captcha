@@ -1,4 +1,5 @@
 import asyncio
+import gc
 import json
 import logging
 import math
@@ -112,6 +113,9 @@ class WebServer:
             return
         self._ready.clear()
         self._failure = None
+        self._latest = ({"type": "waiting"}, None)
+        # Cyclic Tk objects must be finalized on the caller's UI thread, not on the asyncio thread.
+        gc.collect()
         self._thread = threading.Thread(target=self._run, name="interactive-view", daemon=True)
         self._thread.start()
         if not self._ready.wait(5):

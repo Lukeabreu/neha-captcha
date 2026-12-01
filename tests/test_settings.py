@@ -51,10 +51,12 @@ def test_save_returns_the_edited_values(tk_root):
     window.vars["interval_ms"].set(" 300 ")
     window.vars["profiles"].set("daeva ,  other,")
     window.vars["update_check"].set(False)
+    window.vars["interactive_view"].set(True)
     window.save()
     cfg = saved[0]
     assert (cfg.capture, cfg.window_title, cfg.interval_ms) == ("window", "AION2", 300)
     assert cfg.profiles == ("daeva", "other") and cfg.update_check is False
+    assert cfg.interactive_view is True
 
 
 @pytest.mark.parametrize(

@@ -40,11 +40,20 @@ LAYOUT: tuple[tuple[tuple[str, tuple[Field, ...]], ...], ...] = (
                 Field("sound_repeat_s", "Repeat every (s)", "int", "0 plays it once"),
             ),
         ),
+        (
+            "Optional stream",
+            (
+                Field(
+                    "interactive_view", "WebSocket view", "bool",
+                    "localhost only; the desktop panel stays primary (for a future mobile client)",
+                ),
+            ),
+        ),
         ("Diagnostics", (Field("debug", "Debug log and frames", "bool"),)),
     ),
     (
         (
-            "Answer",
+            "Optional web relay",
             (
                 Field("relay", "Relay", "choice", "focus sends nothing: it brings the window forward"),
                 Field("submit", "Then", "choice"),

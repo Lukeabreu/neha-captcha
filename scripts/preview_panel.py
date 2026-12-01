@@ -36,12 +36,10 @@ if sys.platform == "win32":
 
 root = tk.Tk()
 root.withdraw()
-panel = Panel(root, "paste", print, root.quit, lambda: None, hook, version=__version__, hotkey="ctrl+alt+c")
+panel = Panel(root, root.quit, lambda: None, hook, version=__version__, hotkey="ctrl+alt+c")
 panel.set_update("v9.9.9 available", lambda: None)
 panel.show("daeva")
 panel.update_image(crop)
-panel.focus_entry()
-panel.entry.insert(0, "jrvlv")
 panel.set_message("could not focus the window")
 deadline = time.monotonic() + 1.0
 while time.monotonic() < deadline:

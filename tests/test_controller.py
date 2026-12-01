@@ -33,9 +33,6 @@ class FakePanel:
     def update_image(self, bgr):
         self.calls.append(("update_image", bgr.shape))
 
-    def focus_entry(self):
-        self.calls.append(("focus_entry",))
-
     def clear(self):
         self.calls.append(("clear",))
 
@@ -229,26 +226,19 @@ def test_dismiss_hides_until_next_appearance():
     assert rig.panel.visible and rig.sounds == 2
 
 
-def test_hotkey_focuses_entry():
+def test_hotkey_goes_to_the_window_without_relaying_input():
     rig = Rig()
     rig.c.handle([Appeared(det())])
     rig.c.hotkey()
-    assert rig.panel.calls[-1] == ("focus_entry",)
+    assert rig.focused == [PL] and rig.relayed == []
 
 
-def test_hotkey_reopens_a_dismissed_panel():
+def test_hotkey_does_not_reopen_a_dismissed_panel():
     rig = Rig()
     rig.c.handle([Appeared(det())])
     rig.c.dismiss()
     rig.c.hotkey()
-    assert rig.panel.visible and rig.panel.calls[-1] == ("focus_entry",)
-
-
-def test_hotkey_in_focus_mode_goes_to_the_window():
-    rig = Rig(cfg=Config(relay="focus"))
-    rig.c.handle([Appeared(det())])
-    rig.c.hotkey()
-    assert rig.focused == [PL] and ("focus_entry",) not in rig.panel.calls
+    assert not rig.panel.visible and rig.focused == [PL]
 
 
 def test_focus_mode_failure_shows_message():
@@ -366,3 +356,10 @@ def test_focus_mode_keeps_the_web_view_read_only():
     rig.c.web_input({"type": "click", "frame_id": 1, "x": 0.2, "y": 0.3})
     assert rig.relayed == [] and rig.web_commands == []
     assert rig.web_statuses == ["focus_mode", "focus_mode"]
+
+
+def test_streaming_keeps_the_desktop_panel_primary():
+    rig = Rig()
+    rig.c.handle([Appeared(det()), Updated(det())])
+    assert rig.sounds == 1 and rig.web_frames == [(1, "daeva"), (2, "daeva")]
+    assert rig.panel.visible and rig.panel.count("update_image") == 2

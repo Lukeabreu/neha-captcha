@@ -5,8 +5,8 @@
 <h1 align="center">neha-captcha</h1>
 
 <p align="center">
-  A tray app that notices a verification dialog on screen, sounds an alert, and lets you<br>
-  answer it from a small always-on-top panel without leaving the window you are working in.
+  A tray app that notices a verification dialog on screen, sounds an alert, and shows a live<br>
+  picture in a small always-on-top panel so you can return to the game and solve it.
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/panel.png" alt="The panel: a live picture of the dialog, a text field and a send button" width="392">
+  <img src="docs/panel.png" alt="The panel: a live picture of the dialog and a Go to window button" width="392">
 </p>
 
 ---
@@ -47,8 +47,8 @@
 A verification dialog can open in one window while you are busy in another, and its timer runs
 out before you see it. **neha-captcha** watches the screen for dialogs it has a *profile* for.
 When one appears it plays a sound and shows a panel in the top-right corner with a live picture
-of the dialog and a text field. You read the captcha and type the answer in the panel; the app
-enters it into the dialog and gives focus back to what you were doing.
+of the dialog. Choose **Go to window**, read the captcha and solve it in the game. The desktop
+panel never types or clicks in another program.
 
 You always solve the captcha yourself. The app never reads, recognises or guesses the text: there
 is no OCR, no model and no solving service in it. It notifies and relays, nothing else.
@@ -62,13 +62,13 @@ One Python program, shipped as a single `neha-captcha.exe`. Windows only.
 - **Low idle cost.** A few scales are checked per tick in rotation; once the dialog's scale is
   known a check takes a few milliseconds.
 - **A panel that stays out of the way.** Borderless, always on top, shown without taking keyboard
-  focus. A global hotkey jumps into it.
+  focus. A global hotkey brings the captcha window forward.
 - **Live picture.** The crop refreshes every tick, so the timer, the remaining chances and a
   refreshed captcha image stay current.
-- **Interactive desktop view.** Open a local browser page to click or drag directly on the dialog
-  picture over WebSocket, or send the answer there. The Tk panel remains available as a fallback.
-- **Three ways to answer:** paste, type key by key, or just bring the window forward and type
-  there yourself.
+- **Optional WebSocket view.** A switch enables a local browser stream for the future mobile
+  client. It is off by default, and the desktop panel always remains the primary interface.
+- **No injected desktop input.** The panel shows the captcha and brings its window forward; you
+  solve it directly in the game.
 - **Leaves your machine as it found it.** The clipboard (text, images, file lists), the pointer
   position and the focused window are put back after a relay.
 - **Refuses rather than misfires.** Nothing is clicked or typed unless the dialog's own window is
@@ -81,10 +81,10 @@ One Python program, shipped as a single `neha-captcha.exe`. Windows only.
 ```
  screen / one window ──► watcher ──► events ──► controller ──► panel + sound
    (mss / PrintWindow)   template     appeared    (Tk thread)        │
-                         matching     updated                        │ you type the answer
+                         matching     updated                        │ Go to window / hotkey
                                       missed                         ▼
-                                      gone                         relay ──► the dialog
-                                                         (SendInput: click, Ctrl+A, Ctrl+V, click)
+                                      gone                       focus ──► the dialog
+                                                                      (you solve it there)
 ```
 
 1. Every `interval_ms` the watcher grabs each monitor (or one window) and looks for each
@@ -92,8 +92,7 @@ One Python program, shipped as a single `neha-captcha.exe`. Windows only.
 2. Two matching ticks in a row make the dialog *present*; three misses in a row make it *gone*.
 3. While present, the controller shows the panel, keeps its picture fresh and repeats the sound
    until you answer.
-4. On Enter the relay brings the dialog's window to the front, clicks the text field, replaces
-   its content with your answer, submits, and restores pointer, clipboard and focus.
+4. **Go to window** or the hotkey brings the dialog's window forward. You enter the answer there.
 
 ## Quick start
 
@@ -102,7 +101,7 @@ One Python program, shipped as a single `neha-captcha.exe`. Windows only.
 2. Run it. An icon appears in the tray; a `config.toml` with every setting and its default is
    written on first start.
 3. Run the program that shows the dialog in **windowed or borderless** mode.
-4. When the dialog appears: type the answer in the panel and press Enter.
+4. When the dialog appears: choose **Go to window** in the panel and solve it in the game.
 
 The first start is unsigned, so Windows SmartScreen may ask for confirmation.
 
@@ -114,22 +113,27 @@ input sent from a normal process to an elevated one, and the panel will say so.
 | Element | What it does |
 | --- | --- |
 | Picture | Live crop of the dialog, refreshed every check |
-| Text field | Your answer. **Enter** sends it |
-| **SEND** | Same as Enter |
+| **GO TO WINDOW** | Brings the original dialog forward so you can solve it there |
 | **✕** / **Esc** | Hides the panel until the dialog next appears |
-| `ctrl+alt+c` | Global hotkey: focuses the text field (reopens the panel if hidden) |
+| `ctrl+alt+c` | Global hotkey: brings the original dialog forward |
 | Orange line | Why a relay did not happen |
 | Footer | Running version, and a link when a newer one exists |
 
-The tray icon has **Open interactive view**, **Settings**, **Pause / Resume**, **Open config**,
-**Open log** and **Quit**. Double-clicking it opens Settings.
+The tray icon has **Settings**, **Pause / Resume**, **Open config**, **Open log** and **Quit**.
+**Open interactive view** also appears when the optional stream is enabled. Double-clicking the
+icon opens Settings.
 
 ## The interactive view
 
-Tray icon › **Open interactive view** opens the same live dialog crop in your default browser.
-Click anywhere on the picture to click that point in the original dialog, or drag across the
-picture to perform a complete drag there. The answer field and **Send** use the same answer relay
-as the desktop panel.
+The stream is **off by default**. To enable it, open tray icon › **Settings**, turn on
+**Optional stream › WebSocket view**, and save. Then choose **Open interactive view** in the tray.
+The desktop panel remains visible and primary whether this switch is on or off.
+
+Do not open `web/index.html` directly: it is the client, not the server, and only connects through
+the `http://127.0.0.1:...` address provided by the running app.
+
+The optional page can click or drag on the original dialog and send an answer through the relay.
+These commands use synthetic input, which the game may reject; the desktop panel does not use them.
 
 Frames are JPEG images and commands are JSON messages over a WebSocket. Coordinates are relative
 to the pictured dialog and carry a frame ID: if a newer screen check finds that the dialog moved
@@ -139,7 +143,7 @@ elevation checks, and restore the pointer and previous focus afterwards.
 
 The server listens only on `127.0.0.1`, on a random available port. It is not exposed to the LAN or
 the internet; there is no mobile sync or QR code yet. In `relay = "focus"` mode the page is
-read-only. If the local server cannot start, the desktop panel continues to work.
+read-only. If the local server cannot start, the desktop panel continues to work normally.
 
 This changes how the existing screenshot is presented and controlled; it does not bypass capture
 limits. A minimised window, an unavailable monitor and a hidden dialog in `capture = "screen"`
@@ -148,16 +152,18 @@ mode still cannot provide a picture.
 ## Trying it without the real dialog
 
 Detection works on whatever is on screen, so a picture or a video of the dialog is enough to see
-the alert and the panel. To try the whole loop, relay included, use the test page:
+the alert and the panel. To try the complete desktop flow, use the test page:
 
 1. Start `neha-captcha.exe`.
 2. Save [`tools/test-dialog.html`](tools/test-dialog.html) and open it in a browser, maximised.
    It shows the reference dialog with a real text field and a real Confirm button where the
    profile expects them.
-3. Within a few seconds the alert plays and the panel appears. Type anything and press Enter, or
-   choose **Open interactive view** in the tray and send it from the browser. The bottom bar of the
-   test page reads `received #1 (confirm click): "..."` when the answer landed. You can also click
-   the pictured field and Confirm button directly, or test a drag on the original dialog.
+3. Within a few seconds the alert plays and the panel appears. Choose **Go to window**, type the
+   answer directly in the test page and click its Confirm button. The bottom bar reads
+   `received #1 (confirm click): "..."`.
+
+To test the optional WebSocket relay, enable **WebSocket view** in Settings and choose **Open
+interactive view** in the tray. The game or another target may reject its injected input.
 
 On the page, **Size** redraws the dialog at another scale, **Hide** makes the panel go away
 after about a second and a half, and **Hide now, show in 8 s** gives you time to switch to
@@ -169,7 +175,8 @@ or side by side); to test with the browser covered, set `capture = "window"` and
 
 ## Relay modes
 
-Set with `relay` in `config.toml`.
+These modes apply only to the optional WebSocket view. Set them with `relay` in `config.toml`.
+The desktop panel always uses **Go to window** and never sends an answer.
 
 | Mode | What is sent to the other program | Use it when |
 | --- | --- | --- |
@@ -178,8 +185,8 @@ Set with `relay` in `config.toml`.
 | `focus` | Nothing. The window is brought to the front and you type there | Synthetic input is unwanted or ignored |
 
 `paste` and `type` both use synthetic input (`SendInput`), which Windows marks as injected. A
-program that rejects or polices injected input treats the two the same way. Only `focus` sends
-none: the panel then has a **GO TO WINDOW** button instead of a text field.
+program that rejects or polices injected input treats the two the same way. `focus` makes the
+optional web view read-only.
 
 After the answer is entered, `submit` decides what happens: `click` (the dialog's confirm
 button), `enter`, or `none`.
@@ -214,7 +221,8 @@ with its explanations, so hand-written comments in it are not kept.
 | `typing` | `"scancode"` | For `relay = "type"`: `"scancode"` (US key positions) or `"unicode"` |
 | `key_delay_ms` | `30` | Pause between each click and key |
 | `paste_settle_ms` | `100` | For `paste`: wait before the clipboard is put back |
-| `hotkey` | `"ctrl+alt+c"` | Global hotkey for the panel |
+| `hotkey` | `"ctrl+alt+c"` | Global hotkey to bring the captcha window forward |
+| `interactive_view` | `false` | Enable the optional localhost WebSocket view; desktop stays primary |
 | `sound_file` | `""` | A `.wav` to use instead of the built-in alert |
 | `sound_repeat_s` | `10` | Seconds between repeats while unanswered; `0` plays once |
 | `update_check` | `true` | Look for newer releases |
@@ -337,8 +345,8 @@ window; use borderless or windowed mode.
 - Windows 10/11, 64-bit only.
 - Exclusive-fullscreen programs cannot show the panel on top and cannot be captured in `window`
   mode.
-- A program protected against synthetic input may ignore or act on the `paste` and `type`
-  relays. That is between you and that program's rules; `focus` mode sends no input.
+- A program protected against synthetic input may ignore or act on the optional web `paste`,
+  `type`, click and drag relays. The desktop panel sends no synthetic input.
 - `window` capture assumes the target is DPI aware.
 - The exe is not code signed.
 
@@ -367,7 +375,7 @@ src/neha_captcha/
   controller.py   events and panel actions -> sound, panel, relay
   relay.py        answer, click and drag relay sequences
   web.py          localhost HTTP/WebSocket server
-  panel.py        the Tk panel
+  panel.py        the visual Tk panel and Go to window button
   settings.py     the settings window
   theme.py        colours and type
   update.py       release check

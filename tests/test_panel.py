@@ -5,8 +5,8 @@ import numpy as np
 from neha_captcha.panel import Panel, fit_image
 
 
-def make(tk_root, mode="paste"):
-    events = {"submit": [], "dismiss": 0, "focus": 0}
+def make(tk_root):
+    events = {"dismiss": 0, "focus": 0}
 
     def dismiss():
         events["dismiss"] += 1
@@ -14,7 +14,7 @@ def make(tk_root, mode="paste"):
     def focus():
         events["focus"] += 1
 
-    return Panel(tk_root, mode, events["submit"].append, dismiss, focus), events
+    return Panel(tk_root, dismiss, focus), events
 
 
 def test_fit_image_keeps_aspect_and_converts_to_rgb():
@@ -47,23 +47,12 @@ def test_starts_hidden_and_show_makes_it_visible(tk_root):
         assert p.window.attributes("-topmost")
 
 
-def test_enter_submits_the_typed_text(tk_root):
-    p, events = make(tk_root)
-    p.show("daeva")
-    p.focus_entry()
-    tk_root.update()
-    p.entry.insert(0, "jrvlv")
-    p.entry.event_generate("<Return>")
-    tk_root.update()
-    assert events["submit"] == ["jrvlv"] and p.visible
-
-
 def test_escape_dismisses(tk_root):
     p, events = make(tk_root)
     p.show("daeva")
-    p.focus_entry()
+    p.window.focus_force()
     tk_root.update()
-    p.entry.event_generate("<Escape>")
+    p.window.event_generate("<Escape>")
     tk_root.update()
     assert events["dismiss"] == 1
 
@@ -71,23 +60,20 @@ def test_escape_dismisses(tk_root):
 def test_hide_and_clear(tk_root):
     p, _ = make(tk_root)
     p.show("daeva")
-    p.entry.insert(0, "abc")
     p.set_message("could not focus the window")
     assert p.message.cget("text") == "could not focus the window"
     p.clear()
-    assert p.entry.get() == "" and p.message.cget("text") == ""
+    assert p.message.cget("text") == ""
     p.hide()
     assert not p.visible
 
 
-def test_focus_mode_has_a_button_and_no_entry(tk_root):
-    p, events = make(tk_root, "focus")
+def test_panel_has_a_focus_button_and_no_answer_controls(tk_root):
+    p, events = make(tk_root)
     p.show("daeva")
-    assert p.entry is None
+    assert not hasattr(p, "entry") and not hasattr(p, "send_button")
     p.focus_button.invoke()
     assert events["focus"] == 1
-    p.clear()
-    p.focus_entry()
 
 
 def test_update_image_accepts_changing_sizes(tk_root):
@@ -101,7 +87,7 @@ def test_update_image_accepts_changing_sizes(tk_root):
 
 def test_show_uses_the_no_activate_hook_when_given(tk_root):
     shown = []
-    p = Panel(tk_root, "paste", lambda a: None, lambda: None, lambda: None, show_no_activate=shown.append)
+    p = Panel(tk_root, lambda: None, lambda: None, show_no_activate=shown.append)
     p.show("daeva")
     assert len(shown) == 1 and isinstance(shown[0], int) and p.visible
 
@@ -127,21 +113,8 @@ def test_title_is_an_uppercase_eyebrow(tk_root):
     assert spaced(p.title.cget("text")) == "DAEVA"
 
 
-def test_send_button_submits_the_typed_text(tk_root):
-    p, events = make(tk_root)
-    p.show("daeva")
-    p.entry.insert(0, "jrvlv")
-    p.send_button.invoke()
-    assert events["submit"] == ["jrvlv"]
-
-
-def test_focus_mode_has_no_send_button(tk_root):
-    p, _ = make(tk_root, "focus")
-    assert p.send_button is None
-
-
 def test_footer_shows_the_version(tk_root):
-    p = Panel(tk_root, "paste", lambda a: None, lambda: None, lambda: None, version="0.2.0")
+    p = Panel(tk_root, lambda: None, lambda: None, version="0.2.0")
     assert p.version_label.cget("text") == "v0.2.0"
 
 
@@ -166,5 +139,4 @@ def test_panel_uses_the_shared_theme_colours(tk_root):
     from neha_captcha import theme
 
     p, _ = make(tk_root)
-    assert p.card.cget("bg") == theme.PANEL and p.send_button.cget("bg") == theme.BRAND
-    assert p.entry.cget("highlightcolor") == theme.BRAND
+    assert p.card.cget("bg") == theme.PANEL and p.focus_button.cget("bg") == theme.BRAND

@@ -75,6 +75,12 @@
   let gesture = null;
   let answerPending = false;
 
+  if (location.protocol === 'file:') {
+    empty.textContent = 'This HTML file does not connect by itself.';
+    setStatus('Enable WebSocket view in neha-captcha Settings, then choose Open interactive view in the tray.', true);
+    return;
+  }
+
   if (!context || !window.WebSocket || !window.createImageBitmap) {
     status.textContent = 'This browser cannot show the interactive view. Use the desktop panel instead.';
     status.classList.add('error');

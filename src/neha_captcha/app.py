@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 import webbrowser
+from dataclasses import replace
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -249,7 +250,9 @@ def _selfcheck_windows_parts(base: Path, resources: Path, cfg: Config, log: logg
     """Builds the whole app, rebuilds it as saving settings does, and opens the settings window, without running it."""
     app = App(base, resources, log)
     try:
-        app.apply(cfg)
+        app.apply(replace(cfg, interactive_view=True))
+        if app.web.url is None:
+            raise RuntimeError("the bundled interactive view could not start")
         app.panel.set_update("v9.9.9 available", lambda: None)
         app.panel.show("selfcheck")
         if frames:
@@ -397,12 +400,15 @@ class App:
 
         self.cfg = cfg
         self.log.setLevel(logging.DEBUG if cfg.debug else logging.INFO)
-        if self.web.url is None:
-            try:
-                self.web.start()
-                self.log.info("interactive view: %s", self.web.url)
-            except Exception:
-                self.log.exception("interactive view is unavailable; the desktop panel still works")
+        if cfg.interactive_view:
+            if self.web.url is None:
+                try:
+                    self.web.start()
+                    self.log.info("interactive view: %s", self.web.url)
+                except Exception:
+                    self.log.exception("interactive view is unavailable; the desktop panel still works")
+        else:
+            self.web.stop()
         profiles = select_profiles(self.resources / "profiles", self.base / "profiles", cfg.profiles, self.log)
         if not profiles:
             self.log.error("no profiles to watch")
@@ -418,8 +424,6 @@ class App:
         inputs = Input(cfg.key_delay_ms)
         self.panel = Panel(
             self.root,
-            cfg.relay,
-            on_submit=lambda answer: self.controller.submit(answer),
             on_dismiss=lambda: self.controller.dismiss(),
             on_focus=lambda: self.controller.go_to_window(),
             show_no_activate=self._panel_shown,
@@ -461,10 +465,11 @@ class App:
             self.log.warning("%s, continuing without a hotkey", error)
 
         self.log.info(
-            "running v%s: watching %s, capture=%s, search=%s, relay=%s, desktop=%s",
+            "running v%s: watching %s, capture=%s, search=%s, relay=%s, stream=%s, desktop=%s",
             __version__, [p.name for p in profiles], cfg.capture, cfg.search, cfg.relay,
-            "%dx%d at %d,%d" % (self._win.virtual_desktop()[2:] + self._win.virtual_desktop()[:2]),
+            cfg.interactive_view, "%dx%d at %d,%d" % (self._win.virtual_desktop()[2:] + self._win.virtual_desktop()[:2]),
         )
+        self.icon.update_menu()
 
     def open_settings(self) -> None:
         from .settings import SettingsWindow
@@ -538,6 +543,8 @@ class App:
         self.panel.set_update(f"{release.version} available", lambda: webbrowser.open(release.url))
 
     def _publish_web_frame(self, frame_id: int | None, detection) -> None:
+        if self.web.url is None:
+            return
         try:
             self.web.publish(frame_id, detection)
         except Exception:
@@ -631,7 +638,10 @@ class App:
                 visible=lambda item: self._newer is not None,
             ),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Open interactive view", self._open_web),
+            pystray.MenuItem(
+                "Open interactive view", self._open_web,
+                visible=lambda item: self.web.url is not None,
+            ),
             pystray.MenuItem("Settings", lambda: self.actions.put(("settings", None)), default=True),
             pystray.MenuItem(lambda item: "Resume" if paused() else "Pause", lambda: self.actions.put(("pause", None))),
             pystray.MenuItem("Open config", lambda: os.startfile(self.config_path)),

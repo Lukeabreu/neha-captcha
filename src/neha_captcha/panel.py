@@ -46,15 +46,12 @@ class Panel:
     def __init__(
         self,
         root: tk.Tk,
-        relay_mode: str,
-        on_submit: Callable[[str], None],
         on_dismiss: Callable[[], None],
         on_focus: Callable[[], None],
         show_no_activate: Callable[[int], None] | None = None,
         version: str = "",
         hotkey: str = "",
     ) -> None:
-        self._on_submit = on_submit
         self._on_dismiss = on_dismiss
         self._show_no_activate = show_no_activate
         self._on_update_click: Callable[[], None] | None = None
@@ -92,31 +89,11 @@ class Panel:
         self.image_label = tk.Label(picture, bg=theme.BG, bd=0)
         self.image_label.pack()
 
-        self.entry: tk.Entry | None = None
-        self.send_button: FlatButton | None = None
-        self.focus_button: FlatButton | None = None
-        if relay_mode == "focus":
-            self.focus_button = FlatButton(self.card, "go to window", on_focus)
-            self.focus_button.pack(fill="x", ipady=9)
-            hints = ["Esc hides"]
-            if hotkey:
-                hints.append(f"{hotkey} goes to the window")
-        else:
-            row = tk.Frame(self.card, bg=theme.PANEL)
-            row.pack(fill="x")
-            self.send_button = FlatButton(row, "send", self._submit)
-            self.send_button.pack(side="right", fill="y", padx=(8, 0))
-            self.entry = tk.Entry(
-                row, bg=theme.PANEL_2, fg=theme.FG, insertbackground=theme.FG, relief="flat", bd=0,
-                font=(theme.MONO, 16), justify="center", width=12,
-                highlightthickness=2, highlightbackground=theme.BORDER, highlightcolor=theme.BRAND,
-            )
-            self.entry.pack(side="left", fill="x", expand=True, ipady=5)
-            self.entry.bind("<Return>", self._submit)
-            hints = ["Enter sends", "Esc hides"]
-            if hotkey:
-                hints.append(f"{hotkey} jumps here")
-        # Bound on the window only: it also fires for keys pressed in the entry.
+        self.focus_button = FlatButton(self.card, "go to window", on_focus)
+        self.focus_button.pack(fill="x", ipady=9)
+        hints = ["Esc hides"]
+        if hotkey:
+            hints.append(f"{hotkey} goes to the window")
         self.window.bind("<Escape>", lambda event: self._on_dismiss())
 
         tk.Label(
@@ -154,17 +131,7 @@ class Panel:
         self.image_label.config(image=self._photo)
         self._place()
 
-    def focus_entry(self) -> None:
-        if self.entry is None:
-            return
-        self.window.lift()
-        self.window.focus_force()
-        self.entry.focus_set()
-        self.entry.icursor("end")
-
     def clear(self) -> None:
-        if self.entry is not None:
-            self.entry.delete(0, "end")
         self.message.config(text="")
 
     def set_message(self, text: str) -> None:
@@ -186,10 +153,6 @@ class Panel:
 
     def hwnd(self) -> int:
         return int(self.window.wm_frame(), 16)
-
-    def _submit(self, event: tk.Event | None = None) -> str:
-        self._on_submit(self.entry.get())
-        return "break"
 
     def _update_clicked(self, event: tk.Event) -> None:
         if self._on_update_click is not None:

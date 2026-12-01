@@ -37,6 +37,7 @@ def test_overrides_are_read(tmp_path):
         ("key_delay_ms = -1", "key_delay_ms"),
         ("paste_settle_ms = -5", "paste_settle_ms"),
         ("debug = 1", "debug"),
+        ("interactive_view = 1", "interactive_view"),
         ('profiles = "daeva"', "profiles"),
         ('update_check = "yes"', "update_check"),
         ("github_token = 5", "github_token"),
@@ -104,6 +105,7 @@ TRICKY = Config(
     key_delay_ms=0,
     paste_settle_ms=400,
     hotkey="ctrl+shift+f9",
+    interactive_view=True,
     sound_file="C:\\Users\\me\\sounds\\beep \"1\".wav",
     sound_repeat_s=0,
     update_check=False,
@@ -123,6 +125,7 @@ def test_saved_config_reads_back_identically(tmp_path):
 def test_rendered_config_keeps_the_explanations():
     text = render_config(Config())
     assert text.count("\n# ") >= 15 and 'relay = "paste"' in text and "debug = false" in text
+    assert "interactive_view = false" in text
 
 
 def test_save_replaces_the_file_and_leaves_no_temporary_file(tmp_path):

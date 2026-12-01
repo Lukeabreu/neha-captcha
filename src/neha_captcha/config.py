@@ -20,6 +20,7 @@ class Config:
     key_delay_ms: int = 30
     paste_settle_ms: int = 100
     hotkey: str = "ctrl+alt+c"
+    interactive_view: bool = False
     sound_file: str = ""
     sound_repeat_s: int = 10
     update_check: bool = True
@@ -36,7 +37,7 @@ CHOICES = {
     "typing": ("scancode", "unicode"),
 }
 MINIMUMS = {"interval_ms": 50, "key_delay_ms": 0, "paste_settle_ms": 0, "sound_repeat_s": 0}
-_BOOLEANS = ("update_check", "debug")
+_BOOLEANS = ("interactive_view", "update_check", "debug")
 
 # The explanation written above each key in config.toml, in file order.
 _DOCS = (
@@ -68,7 +69,12 @@ _DOCS = (
         "before the clipboard is put back, in milliseconds. Raise it if the old\n"
         "clipboard content gets pasted instead of the answer.",
     ),
-    ("hotkey", 'Global hotkey that jumps to the panel (or to the window in "focus" mode).'),
+    ("hotkey", "Global hotkey that brings the captcha window forward."),
+    (
+        "interactive_view",
+        "Enable the optional localhost WebSocket view. Off by default; the desktop\n"
+        "panel remains the primary interface. Intended for the future mobile client.",
+    ),
     ("sound_file", "Alert sound: a .wav path, or empty for the built-in one."),
     ("sound_repeat_s", "Seconds between repeats of the alert while unanswered. 0 plays it once."),
     (

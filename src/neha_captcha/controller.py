@@ -26,7 +26,6 @@ class PanelPort(Protocol):
     def show(self, title: str) -> None: ...
     def hide(self) -> None: ...
     def update_image(self, bgr: np.ndarray) -> None: ...
-    def focus_entry(self) -> None: ...
     def clear(self) -> None: ...
     def set_message(self, text: str) -> None: ...
 
@@ -166,16 +165,8 @@ class Controller:
         self._panel.hide()
 
     def hotkey(self) -> None:
-        if self._current is None:
-            return
-        if self._cfg.relay == "focus":
+        if self._current is not None:
             self.go_to_window()
-            return
-        if self._dismissed or not self._panel.visible:
-            self._dismissed = False
-            self._panel.show(self._current.profile_name)
-            self._panel.update_image(self._current.crop)
-        self._panel.focus_entry()
 
     def _finish(self, result: RelayResult, clear: bool) -> None:
         if result is RelayResult.SENT:
