@@ -2,7 +2,7 @@ import ctypes
 import time
 from ctypes import wintypes
 
-from ..keys import scancode_for, shift_for, to_absolute
+from ..keys import scancode_for, shift_for, to_absolute, virtual_key_for
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 
@@ -14,8 +14,6 @@ MAPVK_VK_TO_VSC = 0
 SHIFT_SCANCODE = 0x2A
 VK_CAPITAL = 0x14
 SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN = 76, 77, 78, 79
-
-VIRTUAL_KEYS = {"ctrl": 0x11, "shift": 0x10, "alt": 0x12, "enter": 0x0D}
 
 ULONG_PTR = ctypes.c_size_t
 
@@ -184,8 +182,4 @@ class Input:
 
     @staticmethod
     def _virtual_key(name: str) -> int:
-        if name in VIRTUAL_KEYS:
-            return VIRTUAL_KEYS[name]
-        if len(name) == 1 and name.isascii() and name.isalnum():
-            return ord(name.upper())
-        raise ValueError(f"unknown key '{name}'")
+        return virtual_key_for(name)

@@ -4,7 +4,7 @@ import tomllib
 from dataclasses import dataclass, fields, replace
 from pathlib import Path
 
-from .keys import parse_hotkey
+from .keys import parse_hotkey, parse_key_combo
 
 
 @dataclass(frozen=True)
@@ -20,6 +20,7 @@ class Config:
     key_delay_ms: int = 30
     paste_settle_ms: int = 100
     hotkey: str = "ctrl+alt+c"
+    macro_hotkey: str = ""
     interactive_view: bool = False
     sound_file: str = ""
     sound_repeat_s: int = 10
@@ -71,9 +72,17 @@ _DOCS = (
     ),
     ("hotkey", "Global hotkey that brings the captcha window forward."),
     (
+        "macro_hotkey",
+        "Standard key or combo that toggles pause in your external macro tool, such as\n"
+        'f13 or "ctrl+alt+g". Empty hides the panel button. Proprietary Corsair G keys\n'
+        "cannot be emitted directly; configure a standard combo in the macro tool instead.",
+    ),
+    (
         "interactive_view",
-        "Enable the optional localhost WebSocket view. Off by default; the desktop\n"
-        "panel remains the primary interface. Intended for the future mobile client.",
+        "Allow answers, clicks and drags from the localhost WebSocket view and from\n"
+        "paired phones. Off by default; the desktop panel remains the primary interface.\n"
+        "Paired phones receive captcha pictures and alerts whether this is on or off;\n"
+        "pairing is always available from the Settings window.",
     ),
     ("sound_file", "Alert sound: a .wav path, or empty for the built-in one."),
     ("sound_repeat_s", "Seconds between repeats of the alert while unanswered. 0 plays it once."),
@@ -167,6 +176,11 @@ def _problem(key: str, value: object) -> str | None:
             parse_hotkey(value)
         except ValueError:
             return "is not a hotkey like ctrl+alt+c"
+    if key == "macro_hotkey" and value.strip():
+        try:
+            parse_key_combo(value)
+        except ValueError:
+            return "is not a standard key or combo like f13 or ctrl+alt+g"
     return None
 
 

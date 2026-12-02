@@ -76,6 +76,25 @@ def test_panel_has_a_focus_button_and_no_answer_controls(tk_root):
     assert events["focus"] == 1
 
 
+def test_macro_button_toggles_and_reflects_the_last_sent_state(tk_root):
+    toggles = []
+    p = Panel(
+        tk_root, lambda: None, lambda: None, macro_hotkey="f13",
+        on_macro_toggle=lambda: toggles.append(1),
+    )
+    assert p.macro_button is not None
+    assert "PAUSE MACRO: F13" in spaced(p.macro_button.cget("text"))
+    p.macro_button.invoke()
+    p.set_macro_paused(True)
+    assert toggles == [1]
+    assert "RESUME MACRO: F13" in spaced(p.macro_button.cget("text"))
+
+
+def test_macro_button_is_absent_without_a_configured_key(tk_root):
+    p, _ = make(tk_root)
+    assert p.macro_button is None
+
+
 def test_update_image_accepts_changing_sizes(tk_root):
     p, _ = make(tk_root)
     p.show("daeva")

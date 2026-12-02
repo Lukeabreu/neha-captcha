@@ -22,7 +22,7 @@ if sys.platform == "win32":
 
 root = tk.Tk()
 root.withdraw()
-settings = SettingsWindow(root, Config(window_title="AION2", profiles=("daeva",)), print, on_window=hook)
+settings = SettingsWindow(root, Config(window_title="AION2", profiles=("daeva",)), print, on_window=hook, on_pair=lambda: None)
 settings.lift()
 deadline = time.monotonic() + 1.0
 while time.monotonic() < deadline:

@@ -1,5 +1,6 @@
 import datetime
 import faulthandler
+import importlib
 import logging
 import os
 import queue
@@ -19,7 +20,8 @@ from .config import Config, load_config, save_config
 from .controller import Controller
 from .debug import save_debug_frame, save_lost_frames
 from .detect import Match, best_match, search_region
-from .keys import parse_hotkey
+from .keys import parse_hotkey, parse_key_combo
+from .mobile import DEVICES_FILE, MobileServer, PairedDevices, PairingError
 from .paths import app_dir, resource_dir
 from .profiles import Profile, Rect, load_profiles
 from .relay import focus_target, relay_answer, relay_interaction
@@ -124,6 +126,9 @@ class ActionPump:
                     self.controller.hotkey()
                 elif kind == "web_input":
                     self.controller.web_input(payload)
+                elif kind == "mobile_input":
+                    command, reply = payload
+                    self.controller.mobile_input(command, reply)
                 elif kind == "pause":
                     self.controller.paused = not self.controller.paused
                     self._log.info("paused" if self.controller.paused else "resumed")
@@ -226,6 +231,8 @@ def selfcheck(app_directory: Path, resource_directory: Path, source=None) -> int
             raise RuntimeError("the bundled alert sound is missing")
         if not (resource_directory / "web" / "index.html").is_file():
             raise RuntimeError("the bundled interactive view is missing")
+        # The pairing QR needs qrcode; a build that misses it would only fail on the phone.
+        importlib.import_module("qrcode")
         watcher = build_watcher(cfg, bundled, None, log)
         if source is not None:
             watcher.source = source
@@ -253,6 +260,13 @@ def _selfcheck_windows_parts(base: Path, resources: Path, cfg: Config, log: logg
         app.apply(replace(cfg, interactive_view=True))
         if app.web.url is None:
             raise RuntimeError("the bundled interactive view could not start")
+        if not app.mobile.running:
+            raise RuntimeError("the mobile service could not start")
+        try:
+            payload, _qr = app._make_pairing()
+            log.info("pairing QR ok: %s", payload["url"])
+        except PairingError as error:
+            log.warning("pairing QR unavailable here: %s", error)
         app.panel.set_update("v9.9.9 available", lambda: None)
         app.panel.show("selfcheck")
         if frames:
@@ -359,6 +373,8 @@ class App:
         self._newer: Release | None = None
         self._sound_path = resources / "assets" / "alert.wav"
         self._hotkey = None
+        self._macro_paused = False
+        self._inputs = None
         self._running = False
         self._stall_reported = False
 
@@ -367,10 +383,17 @@ class App:
         self.controller: Controller | None = None
         self.watcher: Watcher | None = None
         self.settings = None
+        self.pairing = None
+        self._mobile_fresh = False
         self.web = WebServer(
             self.resources / "web" / "index.html",
             lambda command: self.actions.put(("web_input", command)),
             self.log,
+        )
+        self.mobile = MobileServer(
+            PairedDevices(self.base / DEVICES_FILE, self.log),
+            lambda command, reply: self.actions.put(("mobile_input", (command, reply))),
+            log=self.log,
         )
 
         self.icon = self._tray_icon()
@@ -400,6 +423,14 @@ class App:
 
         self.cfg = cfg
         self.log.setLevel(logging.DEBUG if cfg.debug else logging.INFO)
+        # The mobile service runs whenever the app runs; the switch only controls interaction.
+        if not self.mobile.running:
+            try:
+                self.mobile.start()
+                self.log.info("mobile service: port %d", self.mobile.port)
+            except Exception:
+                self.log.exception("mobile service is unavailable; the desktop panel still works")
+        self.mobile.set_interactive(cfg.interactive_view)
         if cfg.interactive_view:
             if self.web.url is None:
                 try:
@@ -422,6 +453,7 @@ class App:
                 self.log.warning("sound_file %s not found, using the built-in sound", custom_sound)
 
         inputs = Input(cfg.key_delay_ms)
+        self._inputs = inputs
         self.panel = Panel(
             self.root,
             on_dismiss=lambda: self.controller.dismiss(),
@@ -429,6 +461,9 @@ class App:
             show_no_activate=self._panel_shown,
             version=__version__,
             hotkey=cfg.hotkey,
+            macro_hotkey=cfg.macro_hotkey,
+            on_macro_toggle=self._toggle_macro,
+            macro_paused=self._macro_paused,
         )
         self.controller = Controller(
             cfg,
@@ -444,6 +479,7 @@ class App:
                 restore_to=self._last_external or None, target=detection.hwnd,
             ),
             on_frame=self._publish_web_frame,
+            on_session=self._mobile_session,
             web_status=self.web.result,
             log=self.log,
         )
@@ -471,13 +507,33 @@ class App:
         )
         self.icon.update_menu()
 
+    def _toggle_macro(self) -> None:
+        if self.cfg is None or not self.cfg.macro_hotkey or self._inputs is None:
+            return
+        try:
+            self._inputs.key_combo(*parse_key_combo(self.cfg.macro_hotkey))
+        except (OSError, ValueError) as error:
+            self.log.error("macro toggle key was not sent: %s", error)
+            self.panel.set_message(f"macro key was not sent: {error}")
+            return
+        self._macro_paused = not self._macro_paused
+        self.panel.set_macro_paused(self._macro_paused)
+        self.panel.set_message(
+            "macro pause key sent; check the macro tool before typing"
+            if self._macro_paused
+            else "macro resume key sent; check that the macro resumed"
+        )
+        self.log.info("macro %s key sent", "pause" if self._macro_paused else "resume")
+
     def open_settings(self) -> None:
         from .settings import SettingsWindow
 
         if self.settings is not None and self.settings.is_open:
             self.settings.lift()
             return
-        self.settings = SettingsWindow(self.root, self.cfg, self._settings_saved, on_window=self._win.dark_title_bar)
+        self.settings = SettingsWindow(
+            self.root, self.cfg, self._settings_saved, on_window=self._win.dark_title_bar, on_pair=self.open_pairing
+        )
         self.settings.lift()
 
     def run(self) -> None:
@@ -508,6 +564,7 @@ class App:
             self._hotkey.stop()
             self._hotkey = None
         self.web.stop()
+        self.mobile.stop()
         try:
             self.root.destroy()
         except Exception:
@@ -543,12 +600,49 @@ class App:
         self.panel.set_update(f"{release.version} available", lambda: webbrowser.open(release.url))
 
     def _publish_web_frame(self, frame_id: int | None, detection) -> None:
-        if self.web.url is None:
+        if self.web.url is not None:
+            try:
+                self.web.publish(frame_id, detection)
+            except Exception:
+                self.log.exception("could not publish the interactive frame")
+        if detection is None or frame_id is None:
+            # A miss hides the local frame but must not touch the mobile session.
             return
         try:
-            self.web.publish(frame_id, detection)
+            if self._mobile_fresh:
+                self._mobile_fresh = False
+                self.mobile.publish_appeared(frame_id, detection)
+            else:
+                self.mobile.publish_updated(frame_id, detection)
         except Exception:
-            self.log.exception("could not publish the interactive frame")
+            self.log.exception("could not publish the mobile frame")
+
+    def _mobile_session(self, event: str) -> None:
+        if event == "appeared":
+            self._mobile_fresh = True
+            return
+        self._mobile_fresh = False
+        try:
+            self.mobile.publish_gone()
+        except Exception:
+            self.log.exception("could not publish the mobile session end")
+
+    def open_pairing(self) -> None:
+        from .pairing import PairingWindow
+
+        if self.pairing is not None and self.pairing.is_open:
+            self.pairing.lift()
+            return
+        self.pairing = PairingWindow(self.root, self._make_pairing, on_window=self._win.dark_title_bar)
+
+    def _make_pairing(self):
+        try:
+            return self.mobile.make_pairing()
+        except PairingError:
+            raise
+        except Exception as error:
+            self.log.exception("could not create the pairing QR code")
+            raise PairingError("the QR code could not be created; see the log") from error
 
     def _open_web(self) -> None:
         if self.web.url is not None:

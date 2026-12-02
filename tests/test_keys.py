@@ -1,6 +1,6 @@
 import pytest
 
-from neha_captcha.keys import parse_hotkey, scancode_for, shift_for, to_absolute
+from neha_captcha.keys import parse_hotkey, parse_key_combo, scancode_for, shift_for, to_absolute, virtual_key_for
 
 
 def test_scancodes():
@@ -19,6 +19,26 @@ def test_every_printable_ascii_has_a_scancode():
 def test_parse_hotkey():
     assert parse_hotkey("ctrl+alt+c") == (3, 0x43) and parse_hotkey("Shift+F8") == (4, 0x77)
     assert parse_hotkey(" win + 1 ") == (8, 0x31) and parse_hotkey("ctrl+f12") == (2, 0x7B)
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [("f13", ("f13",)), ("F24", ("f24",)), ("ctrl+alt+g", ("ctrl", "alt", "g")), ("enter", ("enter",))],
+)
+def test_parse_macro_key_combo(text, expected):
+    assert parse_key_combo(text) == expected
+
+
+@pytest.mark.parametrize("bad", ["", "g2", "ctrl+", "ctrl", "ctrl+ctrl+g", "ctrl+control+g", "f25"])
+def test_parse_macro_key_combo_rejects_nonstandard_or_invalid_keys(bad):
+    with pytest.raises(ValueError):
+        parse_key_combo(bad)
+
+
+def test_virtual_keys_cover_function_keys_and_names():
+    assert virtual_key_for("f13") == 0x7C
+    assert virtual_key_for("f24") == 0x87
+    assert virtual_key_for("enter") == 0x0D
 
 
 @pytest.mark.parametrize("bad", ["", "ctrl+", "ctrl+alt", "hyper+c", "ctrl+cc", "c", "ctrl+f13", "ctrl+ctrl+c"])

@@ -53,6 +53,7 @@ class Rig:
         self.web_commands = []
         self.web_statuses = []
         self.web_frames = []
+        self.sessions = []
         self.now = 0.0
         self.result = result
         self.c = Controller(
@@ -67,6 +68,7 @@ class Rig:
             on_frame=lambda frame_id, detection: self.web_frames.append(
                 (frame_id, detection.profile_name if detection else None)
             ),
+            on_session=self.sessions.append,
             web_status=self.web_statuses.append,
         )
 
@@ -363,3 +365,24 @@ def test_streaming_keeps_the_desktop_panel_primary():
     rig.c.handle([Appeared(det()), Updated(det())])
     assert rig.sounds == 1 and rig.web_frames == [(1, "daeva"), (2, "daeva")]
     assert rig.panel.visible and rig.panel.count("update_image") == 2
+
+
+def test_mobile_session_ignores_transient_misses_and_ends_only_when_gone():
+    rig = Rig()
+    rig.c.handle([Appeared(det()), Updated(det()), Missed("daeva"), Updated(det())])
+    assert rig.sessions == ["appeared"]
+    rig.c.handle([Gone("daeva"), Appeared(det())])
+    assert rig.sessions == ["appeared", "gone", "appeared"]
+
+
+def test_mobile_command_rechecks_the_switch_on_the_tk_thread():
+    rig = Rig(cfg=Config(interactive_view=False))
+    replies = []
+    rig.c.handle([Appeared(det())])
+    rig.c.mobile_input({"type": "click", "frame_id": 1, "x": 0.2, "y": 0.3}, replies.append)
+    assert rig.web_commands == [] and replies == ["stream_off"]
+
+    rig = Rig(cfg=Config(interactive_view=True))
+    rig.c.handle([Appeared(det())])
+    rig.c.mobile_input({"type": "click", "frame_id": 1, "x": 0.2, "y": 0.3}, replies.append)
+    assert len(rig.web_commands) == 1 and replies[-1] == "sent"

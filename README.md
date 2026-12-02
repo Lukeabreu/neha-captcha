@@ -28,7 +28,9 @@
 - [How it works](#how-it-works)
 - [Quick start](#quick-start)
 - [The panel](#the-panel)
+- [Pausing an external macro](#pausing-an-external-macro)
 - [The interactive view](#the-interactive-view)
+- [The mobile companion](#the-mobile-companion)
 - [Trying it without the real dialog](#trying-it-without-the-real-dialog)
 - [Relay modes](#relay-modes)
 - [Settings](#settings)
@@ -65,8 +67,9 @@ One Python program, shipped as a single `neha-captcha.exe`. Windows only.
   focus. A global hotkey brings the captcha window forward.
 - **Live picture.** The crop refreshes every tick, so the timer, the remaining chances and a
   refreshed captcha image stay current.
-- **Optional WebSocket view.** A switch enables a local browser stream for the future mobile
-  client. It is off by default, and the desktop panel always remains the primary interface.
+- **Phone companion.** Pair an iPhone or Android phone by QR code to receive captcha pictures and
+  alerts. The optional interaction switch also enables the local browser stream; it is off by
+  default, and the desktop panel always remains the primary interface.
 - **No injected desktop input.** The panel shows the captcha and brings its window forward; you
   solve it directly in the game.
 - **Leaves your machine as it found it.** The clipboard (text, images, file lists), the pointer
@@ -114,6 +117,7 @@ input sent from a normal process to an elevated one, and the panel will say so.
 | --- | --- |
 | Picture | Live crop of the dialog, refreshed every check |
 | **GO TO WINDOW** | Brings the original dialog forward so you can solve it there |
+| **PAUSE / RESUME MACRO** | Sends the configured standard key or combo; shown only when configured |
 | **✕** / **Esc** | Hides the panel until the dialog next appears |
 | `ctrl+alt+c` | Global hotkey: brings the original dialog forward |
 | Orange line | Why a relay did not happen |
@@ -123,11 +127,26 @@ The tray icon has **Settings**, **Pause / Resume**, **Open config**, **Open log*
 **Open interactive view** also appears when the optional stream is enabled. Double-clicking the
 icon opens Settings.
 
+## Pausing an external macro
+
+Set **Macro › Pause/resume key** to the key or combo that toggles your external macro, such as
+`f13` or `ctrl+alt+g`. The captcha panel then has a **Pause macro** / **Resume macro** button.
+Pause the macro before entering the captcha and resume it after the dialog is solved.
+
+The button sends the key through Windows and changes its label only after a successful send. It
+cannot read the macro tool's actual state, so check that the macro stopped before typing. A failed
+send leaves the label unchanged and shows an error.
+
+Proprietary Corsair **G** keys, including G2, are not standard Windows keys and cannot be emitted
+directly by this feature. Configure the macro tool to toggle on a standard key or combo instead.
+This does not stop a hardware macro already running inside the keyboard unless that tool accepts
+the configured toggle.
+
 ## The interactive view
 
-The stream is **off by default**. To enable it, open tray icon › **Settings**, turn on
-**Optional stream › WebSocket view**, and save. Then choose **Open interactive view** in the tray.
-The desktop panel remains visible and primary whether this switch is on or off.
+Interaction is **off by default**. To enable it, open tray icon › **Settings**, turn on
+**Phone › Allow answers**, and save. Then choose **Open interactive view** in the tray. The desktop
+panel remains visible and primary whether this switch is on or off.
 
 Do not open `web/index.html` directly: it is the client, not the server, and only connects through
 the `http://127.0.0.1:...` address provided by the running app.
@@ -141,13 +160,35 @@ or changed, an interaction based on the old picture is refused. A missed check a
 until the dialog is found again. Clicks and drags retain the foreground-window, covered-window and
 elevation checks, and restore the pointer and previous focus afterwards.
 
-The server listens only on `127.0.0.1`, on a random available port. It is not exposed to the LAN or
-the internet; there is no mobile sync or QR code yet. In `relay = "focus"` mode the page is
-read-only. If the local server cannot start, the desktop panel continues to work normally.
+The local server listens only on `127.0.0.1`, on a random available port. It is not exposed to the
+LAN or internet. In `relay = "focus"` mode the page is read-only. If it cannot start, the desktop
+panel continues to work normally.
 
-This changes how the existing screenshot is presented and controlled; it does not bypass capture
-limits. A minimised window, an unavailable monitor and a hidden dialog in `capture = "screen"`
-mode still cannot provide a picture.
+## The mobile companion
+
+The [neha-captcha-mobile](https://github.com/Lukeabreu/neha-captcha-mobile) app supports iOS and
+Android. To pair a phone:
+
+1. Open tray icon › **Settings › Pair phone**. The desktop shows a QR code valid for five minutes.
+2. In the mobile app, choose **Pair a PC**, scan the code and confirm the PC name.
+3. Keep the phone and PC on the same trusted local network. Windows Firewall may ask you to allow
+   neha-captcha; the mobile service uses port 8765 or an available ephemeral port shown in the QR.
+
+The phone receives the captcha image and a two-minute countdown even when **Allow answers** is off.
+In that default mode it tells you to open the game on your PC and offers no remote input. With the
+switch on, answer, tap and drag commands use the same frame and window protections as the local
+WebSocket view. Turning the switch off also invalidates mobile commands already waiting in the
+desktop queue.
+
+Pairing uses a short-lived QR credential followed by a per-device token. The desktop stores only
+token hashes in `paired_devices.json`; tokens, QR payloads and answers are never logged. This is
+plaintext WebSocket transport intended for a trusted LAN, not the internet.
+
+Mobile notifications are local notifications driven by the running app and its WebSocket. There is
+no APNs or remote push service, so alerts are not guaranteed after iOS or Android suspends the app.
+
+Both presentation options retain the capture limits: a minimised window, an unavailable monitor
+and a hidden dialog in `capture = "screen"` mode still cannot provide a picture.
 
 ## Trying it without the real dialog
 
@@ -162,7 +203,7 @@ the alert and the panel. To try the complete desktop flow, use the test page:
    answer directly in the test page and click its Confirm button. The bottom bar reads
    `received #1 (confirm click): "..."`.
 
-To test the optional WebSocket relay, enable **WebSocket view** in Settings and choose **Open
+To test the optional WebSocket relay, enable **Allow answers** in Settings and choose **Open
 interactive view** in the tray. The game or another target may reject its injected input.
 
 On the page, **Size** redraws the dialog at another scale, **Hide** makes the panel go away
@@ -222,7 +263,8 @@ with its explanations, so hand-written comments in it are not kept.
 | `key_delay_ms` | `30` | Pause between each click and key |
 | `paste_settle_ms` | `100` | For `paste`: wait before the clipboard is put back |
 | `hotkey` | `"ctrl+alt+c"` | Global hotkey to bring the captcha window forward |
-| `interactive_view` | `false` | Enable the optional localhost WebSocket view; desktop stays primary |
+| `macro_hotkey` | `""` | Standard key/combo for the panel's macro pause/resume button |
+| `interactive_view` | `false` | Allow answers/clicks/drags from localhost and paired phones; phone images/alerts work either way |
 | `sound_file` | `""` | A `.wav` to use instead of the built-in alert |
 | `sound_repeat_s` | `10` | Seconds between repeats while unanswered; `0` plays once |
 | `update_check` | `true` | Look for newer releases |
@@ -359,6 +401,7 @@ Everything is next to the exe:
 | `config.toml` | Settings |
 | `neha-captcha.log` | Detection and relay events, rotated at 1 MB (the typed answer is never logged) |
 | `neha-captcha-crash.log` | Written only if the app dies inside native code; empty otherwise |
+| `paired_devices.json` | Stable PC ID and SHA-256 hashes of paired phone tokens, never the tokens themselves |
 | `profiles/` | Your own profiles (optional) |
 | `debug/` | Last frame per profile and pictures of the screen from the last five times a dialog was lost, only with `debug = true` |
 
@@ -375,6 +418,8 @@ src/neha_captcha/
   controller.py   events and panel actions -> sound, panel, relay
   relay.py        answer, click and drag relay sequences
   web.py          localhost HTTP/WebSocket server
+  mobile.py       authenticated LAN phone pairing and captcha delivery
+  pairing.py      the QR pairing window
   panel.py        the visual Tk panel and Go to window button
   settings.py     the settings window
   theme.py        colours and type

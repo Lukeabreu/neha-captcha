@@ -7,7 +7,8 @@ import cv2
 import numpy as np
 from helpers import FakeSource, desktop_with_dialog, empty_desktop
 
-from neha_captcha.app import ActionPump, build_watcher, main, select_profiles, selfcheck
+from fakes import FakeInput
+from neha_captcha.app import App, ActionPump, build_watcher, main, select_profiles, selfcheck
 from neha_captcha.capture import Frame, GuardedSource, ScreenSource, WindowSource
 from neha_captcha.config import Config
 from neha_captcha.debug import save_debug_frame
@@ -106,6 +107,52 @@ def test_known_profile_names_are_honoured(caplog):
     assert [p.name for p in chosen] == ["daeva"] and "'nope'" in caplog.text
 
 
+class FakeMacroPanel:
+    def __init__(self):
+        self.paused = None
+        self.messages = []
+
+    def set_macro_paused(self, paused):
+        self.paused = paused
+
+    def set_message(self, text):
+        self.messages.append(text)
+
+
+def macro_app(inputs):
+    app = App.__new__(App)
+    app.cfg = Config(macro_hotkey="ctrl+alt+g")
+    app._inputs = inputs
+    app._macro_paused = False
+    app.panel = FakeMacroPanel()
+    app.log = logging.getLogger("t")
+    return app
+
+
+def test_macro_button_sends_the_configured_combo_and_alternates_only_after_success():
+    calls = []
+    app = macro_app(FakeInput(calls))
+    app._toggle_macro()
+    assert calls == [("key_combo", "ctrl", "alt", "g")]
+    assert app._macro_paused is True and app.panel.paused is True
+    assert "check the macro tool" in app.panel.messages[-1]
+
+    app._toggle_macro()
+    assert calls == [("key_combo", "ctrl", "alt", "g"), ("key_combo", "ctrl", "alt", "g")]
+    assert app._macro_paused is False and app.panel.paused is False
+
+
+def test_macro_button_keeps_state_and_reports_a_failed_send(caplog):
+    class BlockedInput(FakeInput):
+        def key_combo(self, *keys):
+            raise OSError("SendInput was blocked")
+
+    app = macro_app(BlockedInput([]))
+    app._toggle_macro()
+    assert app._macro_paused is False and app.panel.paused is None
+    assert "not sent" in app.panel.messages[-1] and "SendInput was blocked" in caplog.text
+
+
 class FakeController:
     def __init__(self):
         self.paused = False
@@ -121,6 +168,10 @@ class FakeController:
 
     def web_input(self, command):
         self.seen.append(("web_input", command))
+
+    def mobile_input(self, command, reply):
+        self.seen.append(("mobile_input", command))
+        reply("stream_off")
 
 
 def pump_with(*items):
@@ -355,3 +406,11 @@ def test_pump_runs_web_input_on_the_tk_action_queue():
     pump, controller, _ = pump_with(("web_input", command))
     assert pump.process() is True
     assert controller.seen == [("web_input", command)]
+
+
+def test_pump_runs_mobile_input_and_its_reply_on_the_tk_action_queue():
+    command = {"type": "answer", "frame_id": 1, "answer": "abc"}
+    replies = []
+    pump, controller, _ = pump_with(("mobile_input", (command, replies.append)))
+    assert pump.process() is True
+    assert controller.seen == [("mobile_input", command)] and replies == ["stream_off"]

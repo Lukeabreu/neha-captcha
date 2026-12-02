@@ -47,6 +47,7 @@ class Controller:
         log: logging.Logger | None = None,
         interact: Callable[[dict, Detection], RelayResult] | None = None,
         on_frame: Callable[[int | None, Detection | None], None] | None = None,
+        on_session: Callable[[str], None] | None = None,
         web_status: Callable[[str], None] | None = None,
     ) -> None:
         self._cfg = cfg
@@ -56,6 +57,9 @@ class Controller:
         self._focus = focus
         self._interact = interact
         self._on_frame = on_frame or (lambda frame_id, detection: None)
+        # "appeared" marks a genuinely new captcha session, "gone" its end; a
+        # transient Missed fires neither, so mobile countdowns stay put.
+        self._on_session = on_session or (lambda event: None)
         self._web_status = web_status or (lambda status: None)
         self._clock = clock
         self._log = log or logging.getLogger(__name__)
@@ -119,16 +123,28 @@ class Controller:
         self._finish(result, clear=True)
 
     def web_input(self, command: dict) -> None:
+        self._remote_input(command, self._web_status)
+
+    def mobile_input(self, command: dict, status: Callable[[str], None]) -> None:
+        """A command from a paired phone. The switch is re-checked here, on the Tk
+        thread, so a command queued while the stream was on cannot inject input
+        after it was switched off."""
+        if not self._cfg.interactive_view:
+            status("stream_off")
+            return
+        self._remote_input(command, status)
+
+    def _remote_input(self, command: dict, status: Callable[[str], None]) -> None:
         if (
             self._current is None
             or not self._seen
             or command.get("frame_id") != self._frame_id
             or self._frame_id is None
         ):
-            self._web_status("stale")
+            status("stale")
             return
         if self._cfg.relay == "focus":
-            self._web_status("focus_mode")
+            status("focus_mode")
             return
         kind = command.get("type")
         try:
@@ -137,16 +153,16 @@ class Controller:
             elif kind in {"click", "drag"} and self._interact is not None:
                 result = self._interact(command, self._current)
             else:
-                self._web_status("invalid")
+                status("invalid")
                 return
         except Exception:
             self._log.exception("web relay failed")
-            self._web_status("error")
+            status("error")
             return
         self._log.info("web relay result: %s", result.value)
         if kind == "answer":
             self._finish(result, clear=True)
-        self._web_status(result.value)
+        status(result.value)
 
     def go_to_window(self) -> None:
         if self._current is None:
@@ -183,6 +199,7 @@ class Controller:
         self._current = detection
         self._seen = True
         self._frame_id = next(self._frame_ids)
+        self._on_session("appeared")
         self._on_frame(self._frame_id, detection)
         self._dismissed = False
         self._alert.appeared(self._clock())
@@ -204,6 +221,7 @@ class Controller:
     def _forget(self) -> None:
         self._current = None
         self._frame_id = None
+        self._on_session("gone")
         self._on_frame(None, None)
         self._dismissed = False
         self._alert.gone()

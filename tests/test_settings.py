@@ -4,6 +4,7 @@ import pytest
 
 from neha_captcha import theme
 from neha_captcha.config import Config
+from neha_captcha.panel import FlatButton
 from neha_captcha.settings import FIELDS, SettingsWindow
 
 
@@ -61,7 +62,7 @@ def test_save_returns_the_edited_values(tk_root):
 
 @pytest.mark.parametrize(
     "key,value,mention",
-    [("interval_ms", "fast", "interval_ms"), ("interval_ms", "10", "interval_ms"), ("key_delay_ms", "-1", "key_delay_ms"), ("hotkey", "ctrl+", "hotkey")],
+    [("interval_ms", "fast", "interval_ms"), ("interval_ms", "10", "interval_ms"), ("key_delay_ms", "-1", "key_delay_ms"), ("hotkey", "ctrl+", "hotkey"), ("macro_hotkey", "g2", "macro_hotkey")],
 )
 def test_an_invalid_value_is_reported_and_nothing_is_saved(tk_root, key, value, mention):
     window, saved = open_settings(tk_root)
@@ -92,3 +93,30 @@ def test_the_token_is_masked(tk_root):
 def test_the_window_uses_the_theme(tk_root):
     window, _ = open_settings(tk_root)
     assert window.window.cget("bg") == theme.PANEL and window.save_button.cget("bg") == theme.BRAND
+
+
+def _buttons(window):
+    found = []
+
+    def walk(widget):
+        for child in widget.winfo_children():
+            if isinstance(child, FlatButton):
+                found.append(child)
+            walk(child)
+
+    walk(window.window)
+    return found
+
+
+def test_pair_button_calls_the_callback_without_saving(tk_root):
+    pairs = []
+    window = SettingsWindow(tk_root, Config(), lambda cfg: None, on_pair=lambda: pairs.append(1))
+    tk_root.update()
+    button = next(b for b in _buttons(window) if b.cget("text") == theme.eyebrow("pair phone"))
+    button.invoke()
+    assert pairs == [1] and window.is_open
+
+
+def test_no_pair_button_without_a_callback(tk_root):
+    window, _ = open_settings(tk_root)
+    assert all("pair" not in b.cget("text").lower() for b in _buttons(window))

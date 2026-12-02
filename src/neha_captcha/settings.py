@@ -41,11 +41,12 @@ LAYOUT: tuple[tuple[tuple[str, tuple[Field, ...]], ...], ...] = (
             ),
         ),
         (
-            "Optional stream",
+            "Phone",
             (
                 Field(
-                    "interactive_view", "WebSocket view", "bool",
-                    "localhost only; the desktop panel stays primary (for a future mobile client)",
+                    "interactive_view", "Allow answers", "bool",
+                    "lets the localhost view and paired phones send answers, clicks and drags; "
+                    "pictures and alerts reach paired phones either way",
                 ),
             ),
         ),
@@ -61,6 +62,15 @@ LAYOUT: tuple[tuple[tuple[str, tuple[Field, ...]], ...], ...] = (
                 Field("key_delay_ms", "Key delay (ms)", "int"),
                 Field("paste_settle_ms", "Paste settle (ms)", "int", "raise it if the old clipboard gets pasted"),
                 Field("hotkey", "Hotkey", "text", "like ctrl+alt+c"),
+            ),
+        ),
+        (
+            "Macro",
+            (
+                Field(
+                    "macro_hotkey", "Pause/resume key", "text",
+                    "standard key or combo, like f13 or ctrl+alt+g; empty hides the panel button",
+                ),
             ),
         ),
         (
@@ -85,8 +95,10 @@ class SettingsWindow:
         cfg: Config,
         on_save: Callable[[Config], None],
         on_window: Callable[[int], None] | None = None,
+        on_pair: Callable[[], None] | None = None,
     ) -> None:
         self._on_save = on_save
+        self._on_pair = on_pair
         self.vars: dict[str, tk.Variable] = {}
         self.entries: dict[str, tk.Entry] = {}
         self.is_open = True
@@ -171,6 +183,18 @@ class SettingsWindow:
         tk.Frame(parent, bg=theme.BORDER, height=1).pack(fill="x", pady=(0, 6))
         for field in section:
             self._row(parent, field, getattr(cfg, field.key))
+        if title == "Phone" and self._on_pair is not None:
+            row = tk.Frame(parent, bg=theme.PANEL)
+            row.pack(fill="x", pady=3)
+            tk.Label(
+                row, text="Phone", bg=theme.PANEL, fg=theme.FG, font=(theme.FONT, 9), anchor="w", width=19
+            ).pack(side="left")
+            FlatButton(row, "pair phone", self._on_pair, primary=False).pack(side="left", ipady=4)
+            tk.Label(
+                parent, text="shows a QR code, valid for five minutes; pairing needs no save",
+                bg=theme.PANEL, fg=theme.MUTED, font=(theme.FONT, 8),
+                anchor="w", justify="left", wraplength=330,
+            ).pack(fill="x", padx=(2, 0))
 
     def _row(self, parent: tk.Frame, field: Field, value: object) -> None:
         row = tk.Frame(parent, bg=theme.PANEL)

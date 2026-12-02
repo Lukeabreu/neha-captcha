@@ -28,6 +28,49 @@ def scancode_for(character: str) -> tuple[int, bool] | None:
     return _SCANCODES.get(character)
 
 
+_NAMED_KEYS = {
+    "ctrl": 0x11,
+    "control": 0x11,
+    "shift": 0x10,
+    "alt": 0x12,
+    "win": 0x5B,
+    "enter": 0x0D,
+    "esc": 0x1B,
+    "tab": 0x09,
+    "space": 0x20,
+}
+
+
+def virtual_key_for(name: str) -> int:
+    """A Windows virtual-key code for a standard keyboard key name."""
+    name = name.strip().lower()
+    if name in _NAMED_KEYS:
+        return _NAMED_KEYS[name]
+    if len(name) == 1 and name.isascii() and name.isalnum():
+        return ord(name.upper())
+    if name.startswith("f") and name[1:].isdigit() and 1 <= int(name[1:]) <= 24:
+        return 0x70 + int(name[1:]) - 1
+    raise ValueError(f"unknown standard key '{name}'")
+
+
+def parse_key_combo(text: str) -> tuple[str, ...]:
+    """A single standard key or a modifier combo suitable for Input.key_combo."""
+    parts = [part.strip().lower() for part in text.split("+")]
+    if not parts or any(not part for part in parts):
+        raise ValueError("key combo has an empty part")
+    *modifier_names, key = parts
+    if key in {"ctrl", "control", "shift", "alt", "win"}:
+        raise ValueError("key combo needs a non-modifier key")
+    seen = set()
+    for name in modifier_names:
+        canonical = "ctrl" if name == "control" else name
+        if canonical not in {"ctrl", "shift", "alt", "win"} or canonical in seen:
+            raise ValueError(f"unknown or repeated modifier '{name}'")
+        seen.add(canonical)
+    virtual_key_for(key)
+    return tuple(parts)
+
+
 def parse_hotkey(text: str) -> tuple[int, int]:
     """'ctrl+alt+c' -> (modifier flags, virtual-key code)."""
     parts = [part.strip().lower() for part in text.split("+")]

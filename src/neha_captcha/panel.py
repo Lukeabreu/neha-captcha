@@ -51,6 +51,9 @@ class Panel:
         show_no_activate: Callable[[int], None] | None = None,
         version: str = "",
         hotkey: str = "",
+        macro_hotkey: str = "",
+        on_macro_toggle: Callable[[], None] | None = None,
+        macro_paused: bool = False,
     ) -> None:
         self._on_dismiss = on_dismiss
         self._show_no_activate = show_no_activate
@@ -91,6 +94,12 @@ class Panel:
 
         self.focus_button = FlatButton(self.card, "go to window", on_focus)
         self.focus_button.pack(fill="x", ipady=9)
+        self._macro_hotkey = macro_hotkey
+        self.macro_button: FlatButton | None = None
+        if macro_hotkey and on_macro_toggle is not None:
+            self.macro_button = FlatButton(self.card, "", on_macro_toggle, primary=False)
+            self.macro_button.pack(fill="x", ipady=8, pady=(8, 0))
+            self.set_macro_paused(macro_paused)
         hints = ["Esc hides"]
         if hotkey:
             hints.append(f"{hotkey} goes to the window")
@@ -130,6 +139,11 @@ class Panel:
         self._photo = ImageTk.PhotoImage(fit_image(bgr), master=self.window)
         self.image_label.config(image=self._photo)
         self._place()
+
+    def set_macro_paused(self, paused: bool) -> None:
+        if self.macro_button is not None:
+            action = "resume" if paused else "pause"
+            self.macro_button.config(text=theme.eyebrow(f"{action} macro: {self._macro_hotkey}"))
 
     def clear(self) -> None:
         self.message.config(text="")

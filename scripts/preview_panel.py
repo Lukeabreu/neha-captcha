@@ -36,7 +36,10 @@ if sys.platform == "win32":
 
 root = tk.Tk()
 root.withdraw()
-panel = Panel(root, root.quit, lambda: None, hook, version=__version__, hotkey="ctrl+alt+c")
+panel = Panel(
+    root, root.quit, lambda: None, hook, version=__version__, hotkey="ctrl+alt+c",
+    macro_hotkey="f13", on_macro_toggle=lambda: None,
+)
 panel.set_update("v9.9.9 available", lambda: None)
 panel.show("daeva")
 panel.update_image(crop)
