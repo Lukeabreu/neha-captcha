@@ -14,6 +14,7 @@ import hmac
 import ipaddress
 import json
 import logging
+import re
 import secrets
 import socket
 import stat
@@ -21,15 +22,17 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
-from typing import NamedTuple
 from urllib.parse import urlsplit
 
 import cv2
+import numpy as np
 from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
+from .outbox import Outbox
 from .watcher import Detection
 from .web import MAX_COMMAND_BYTES, parse_command
 
@@ -41,16 +44,20 @@ MAX_HANDSHAKE_FAILURES = 5
 FAILURE_WINDOW_S = 60
 MAX_DEVICE_ID = 128
 MAX_DEVICES = 64
-MAX_PUSH_TOKEN = 4096
+# The shape of the ntfy topics made here, checked again when the file is read back.
+PUSH_TOPIC = re.compile(r"neha-[0-9a-f]{32}")
 PROTOCOL = 1
+# Screen pixels per QR module. A phone reads this easily off a monitor at arm's
+# length; the library's default of 10 fills a third of the screen.
+QR_MODULE_PX = 4
+
+# The macro pause key as paired phones see it. Which of the last two holds is a
+# guess from the presses sent here; the macro tool's own state cannot be read.
+MACRO_NONE = "none"
+MACRO_RUNNING = "running"
+MACRO_PAUSED = "paused"
 
 DEVICES_FILE = "paired_devices.json"
-
-
-class PushRegistration(NamedTuple):
-    device_id: str
-    token: str
-    platform: str
 
 
 class PairingError(Exception):
@@ -89,13 +96,13 @@ def hash_token(token: str) -> str:
 
 
 class PairedDevices:
-    """Atomic owner-only store for auth-token hashes and device push tokens."""
+    """Atomic owner-only store for auth-token hashes and each device's alert topic."""
 
     def __init__(self, path: Path, log: logging.Logger | None = None) -> None:
         self._path = path
         self._log = log or logging.getLogger(__name__)
         self._lock = threading.Lock()
-        self._pc_id, self._tokens, self._push_tokens = self._load()
+        self._pc_id, self._tokens, self._push_topics = self._load()
 
     @property
     def pc_id(self) -> str:
@@ -107,69 +114,65 @@ class PairedDevices:
         return expected is not None and hmac.compare_digest(expected, hash_token(token))
 
     def set_token(self, device_id: str, token: str) -> None:
-        """Stores only the hash; re-pairing rotates auth and resets push registration."""
+        """Stores only the hash; re-pairing rotates auth and forgets the alert topic."""
         with self._lock:
             self._tokens.pop(device_id, None)
             self._tokens[device_id] = hash_token(token)
-            self._push_tokens.pop(device_id, None)
+            self._push_topics.pop(device_id, None)
             while len(self._tokens) > MAX_DEVICES:
                 evicted = next(iter(self._tokens))
                 self._tokens.pop(evicted)
-                self._push_tokens.pop(evicted, None)
+                self._push_topics.pop(evicted, None)
             self._save()
 
-    def set_push_token(self, device_id: str, token: str, platform: str) -> None:
-        if device_id not in self._tokens:
-            raise ValueError("device is not paired")
-        if not isinstance(token, str) or not 1 <= len(token) <= MAX_PUSH_TOKEN or token.strip() != token:
-            raise ValueError("invalid push token")
-        if platform not in ("ios", "android"):
-            raise ValueError("invalid push platform")
+    def enable_push(self, device_id: str) -> str:
+        """The ntfy topic this PC alerts the device on, made on first use.
+
+        Whoever knows a topic can read its alerts, so it is random, one per
+        device, and never logged.
+        """
         with self._lock:
             if device_id not in self._tokens:
                 raise ValueError("device is not paired")
-            for other, registration in list(self._push_tokens.items()):
-                if other != device_id and registration["token"] == token:
-                    self._push_tokens.pop(other)
-            self._push_tokens[device_id] = {"token": token, "platform": platform}
-            self._save()
+            topic = self._push_topics.get(device_id)
+            if topic is None:
+                topic = f"neha-{secrets.token_hex(16)}"
+                self._push_topics[device_id] = topic
+                self._save()
+            return topic
 
-    def clear_push_token(self, device_id: str, token: str | None = None) -> None:
+    def disable_push(self, device_id: str) -> None:
         with self._lock:
-            current = self._push_tokens.get(device_id)
-            if current is not None and (token is None or current["token"] == token):
-                self._push_tokens.pop(device_id)
+            if self._push_topics.pop(device_id, None) is not None:
                 self._save()
 
-    def push_registrations(self) -> list[PushRegistration]:
+    def push_topic(self, device_id: str) -> str | None:
         with self._lock:
-            return [
-                PushRegistration(device_id, value["token"], value["platform"])
-                for device_id, value in self._push_tokens.items()
-            ]
+            return self._push_topics.get(device_id)
 
-    def _load(self) -> tuple[str, dict[str, str], dict[str, dict[str, str]]]:
+    def push_topics(self) -> list[str]:
+        with self._lock:
+            return list(self._push_topics.values())
+
+    def _load(self) -> tuple[str, dict[str, str], dict[str, str]]:
         try:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
             pc_id = raw["pc_id"]
             devices = raw["devices"]
-            push_tokens = raw.get("push_tokens", {})
             if not isinstance(pc_id, str) or not pc_id:
                 raise ValueError("bad pc_id")
             if not isinstance(devices, dict) or not all(
                 isinstance(key, str) and isinstance(value, str) for key, value in devices.items()
             ):
                 raise ValueError("bad devices")
-            if not isinstance(push_tokens, dict) or not all(
-                isinstance(key, str)
-                and isinstance(value, dict)
-                and isinstance(value.get("token"), str)
-                and value.get("platform") in ("ios", "android")
-                for key, value in push_tokens.items()
-            ):
-                raise ValueError("bad push tokens")
-            push_tokens = {key: value for key, value in push_tokens.items() if key in devices}
-            return pc_id, dict(devices), push_tokens
+            # Damaged topics only switch remote alerts off; the pairings stay.
+            topics = raw.get("push_topics")
+            topics = {
+                key: value
+                for key, value in (topics.items() if isinstance(topics, dict) else ())
+                if key in devices and isinstance(value, str) and PUSH_TOPIC.fullmatch(value)
+            }
+            return pc_id, dict(devices), topics
         except FileNotFoundError:
             pass
         except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as error:
@@ -177,7 +180,7 @@ class PairedDevices:
             self._log.warning("%s could not be read, starting unpaired: %s", self._path.name, error)
         pc_id = f"pc-{secrets.token_hex(8)}"
         self._tokens = {}
-        self._push_tokens = {}
+        self._push_topics = {}
         self._pc_id = pc_id
         self._save()
         return pc_id, {}, {}
@@ -185,7 +188,7 @@ class PairedDevices:
     def _save(self) -> None:
         # Lock is held by the caller. Written beside the target and swapped in.
         body = json.dumps(
-            {"pc_id": self._pc_id, "devices": self._tokens, "push_tokens": self._push_tokens}, indent=1
+            {"pc_id": self._pc_id, "devices": self._tokens, "push_topics": self._push_topics}, indent=1
         )
         temporary = self._path.with_name(self._path.name + ".tmp")
         try:
@@ -209,7 +212,8 @@ class _Client:
     def __init__(self, connection: ServerConnection, device_id: str) -> None:
         self.connection = connection
         self.device_id = device_id
-        self.outgoing: asyncio.Queue = asyncio.Queue(maxsize=4)
+        self.outgoing = Outbox()
+        self.closing: asyncio.Task | None = None
 
 
 class MobileServer:
@@ -217,7 +221,10 @@ class MobileServer:
 
     `on_command(command, reply)` is called on the asyncio thread with a validated
     command whose switch check passed; it must enqueue the command on the Tk
-    action queue and eventually call `reply(status)` from there.
+    action queue and eventually call `reply(status)` from there. `on_macro(reply)`
+    is the same for a request to press the macro pause key. `on_push_test(topic, done)`
+    queues a test alert to one phone and says whether remote alerts are on; it calls
+    `done(delivered)` from any thread once the push server took the alert or did not.
     """
 
     def __init__(
@@ -230,10 +237,16 @@ class MobileServer:
         log: logging.Logger | None = None,
         clock: Callable[[], float] = time.time,
         on_appeared: Callable[[int, int], None] | None = None,
+        on_macro: Callable[[Callable[[str], None]], None] | None = None,
+        on_push_test: Callable[[str, Callable[[bool], None]], bool] | None = None,
+        pointer: Callable[[], tuple[int, int] | None] | None = None,
     ) -> None:
         self._store = store
+        self._pointer = pointer
         self._on_command = on_command
         self._on_appeared = on_appeared
+        self._on_macro = on_macro
+        self._on_push_test = on_push_test
         self._name = name if name is not None else socket.gethostname()
         self._host = host
         self._preferred_port = port
@@ -251,8 +264,13 @@ class MobileServer:
         # Swapped as whole objects, so the asyncio thread always reads one consistent value.
         self._pairing: tuple[str, float] | None = None  # (current pairing token, expiry)
         self._interactive = False
+        self._macro = MACRO_NONE
+        self._push_server: str | None = None
         self._session_id = 0
         self._expires_at_ms = 0
+        # Pictures come from the Tk thread and from the live stream's own thread.
+        self._publishing = threading.Lock()
+        self._live_sent: tuple[np.ndarray, dict | None] | None = None
         self._session_active = False
         self._latest_state: dict = {"type": "waiting", "interactive": False}
 
@@ -314,7 +332,7 @@ class MobileServer:
             "pairing_token": token,
             "expires_at": expires_at,
         }
-        qr = qrcode.make(json.dumps(payload, separators=(",", ":")), border=2)
+        qr = qrcode.make(json.dumps(payload, separators=(",", ":")), border=2, box_size=QR_MODULE_PX)
         return payload, qr.get_image()
 
     # -- state and frames (Tk thread) --
@@ -324,16 +342,37 @@ class MobileServer:
         if interactive == self._interactive:
             return
         self._interactive = interactive
-        self._latest_state = {**self._latest_state, "interactive": interactive}
-        self._broadcast({"type": "state", "interactive": interactive})
+        with self._publishing:
+            self._latest_state = {**self._latest_state, "interactive": interactive}
+        self._broadcast({"type": "state", **self._settings()})
+
+    def set_macro(self, macro: str) -> None:
+        """What the phone's macro button shows: MACRO_NONE hides it."""
+        if macro == self._macro:
+            return
+        self._macro = macro
+        self._broadcast({"type": "state", **self._settings()})
+
+    def set_push_server(self, server: str | None) -> None:
+        """The ntfy server remote alerts go through, or None while they are off."""
+        if server == self._push_server:
+            return
+        self._push_server = server
+        self._broadcast({"type": "state", **self._settings()})
+
+    def _settings(self) -> dict:
+        return {"interactive": self._interactive, "macro": self._macro, "push_server": self._push_server}
+
+    def has_viewers(self) -> bool:
+        """True while at least one paired phone is connected. Any thread."""
+        return bool(self._clients)
 
     def publish_appeared(self, frame_id: int, detection: Detection) -> None:
-        self._session_id += 1
-        self._expires_at_ms = int(self._clock() * 1000) + CAPTCHA_TTL_MS
-        self._session_active = True
-        message = self._captcha_message("appeared", frame_id, detection)
-        self._latest_state = message
-        self._broadcast(message)
+        with self._publishing:
+            self._session_id += 1
+            self._expires_at_ms = int(self._clock() * 1000) + CAPTCHA_TTL_MS
+            self._session_active = True
+            self._send_picture("appeared", frame_id, detection)
         if self._on_appeared is not None:
             try:
                 self._on_appeared(self._session_id, self._expires_at_ms)
@@ -341,27 +380,53 @@ class MobileServer:
                 self._log.exception("could not queue remote captcha alerts")
 
     def publish_updated(self, frame_id: int, detection: Detection) -> None:
-        if not self._session_active:
-            self.publish_appeared(frame_id, detection)
-            return
-        message = self._captcha_message("updated", frame_id, detection)
+        with self._publishing:
+            if self._session_active:
+                self._send_picture("updated", frame_id, detection)
+                return
+        self.publish_appeared(frame_id, detection)
+
+    def publish_live(self, frame_id: int, detection: Detection, image: np.ndarray) -> None:
+        """A fresh picture of the dialog between two checks, for the live stream's thread.
+
+        It never starts a session, and a picture that shows nothing new is not sent.
+        """
+        with self._publishing:
+            if not self._session_active:
+                return
+            pointer = self._pointer_over(detection.placement.dialog)
+            if self._live_sent is not None:
+                sent_image, sent_pointer = self._live_sent
+                if sent_pointer == pointer and np.array_equal(sent_image, image):
+                    return
+            self._send_picture("updated", frame_id, replace(detection, crop=image), pointer)
+
+    def publish_gone(self) -> None:
+        with self._publishing:
+            if not self._session_active:
+                return
+            self._session_active = False
+            self._live_sent = None
+            message = {
+                "type": "captcha", "event": "gone", "session_id": self._session_id, "interactive": self._interactive,
+            }
+            self._latest_state = {"type": "waiting", "interactive": self._interactive}
+            self._broadcast(message)
+
+    def _send_picture(self, event: str, frame_id: int, detection: Detection, pointer: dict | None = None) -> None:
+        if pointer is None:
+            pointer = self._pointer_over(detection.placement.dialog)
+        message = self._captcha_message(event, frame_id, detection, pointer)
+        self._live_sent = (detection.crop, pointer)
         self._latest_state = message
         self._broadcast(message)
 
-    def publish_gone(self) -> None:
-        if not self._session_active:
-            return
-        self._session_active = False
-        message = {"type": "captcha", "event": "gone", "session_id": self._session_id, "interactive": self._interactive}
-        self._latest_state = {"type": "waiting", "interactive": self._interactive}
-        self._broadcast(message)
-
-    def _captcha_message(self, event: str, frame_id: int, detection: Detection) -> dict:
+    def _captcha_message(self, event: str, frame_id: int, detection: Detection, pointer: dict | None) -> dict:
         ok, encoded = cv2.imencode(".jpg", detection.crop, [cv2.IMWRITE_JPEG_QUALITY, 88])
         if not ok:
             raise ValueError("could not encode the captcha frame")
         height, width = detection.crop.shape[:2]
-        return {
+        message = {
             "type": "captcha",
             "event": event,
             "session_id": self._session_id,
@@ -373,6 +438,28 @@ class MobileServer:
             "expires_at": self._expires_at_ms,
             "image": base64.b64encode(encoded.tobytes()).decode("ascii"),
         }
+        if pointer is not None:
+            message["pointer"] = pointer
+        return message
+
+    def _pointer_over(self, dialog) -> dict | None:
+        """Where the PC's pointer is over the dialog, as fractions of it, for a phone
+        that drives it: the picture is a screen capture, which leaves the pointer out."""
+        if self._pointer is None or not self._interactive:
+            return None
+        try:
+            position = self._pointer()
+        except OSError:
+            return None
+        if position is None:
+            return None
+        x, y = position
+        if not (dialog.x <= x < dialog.x + dialog.w and dialog.y <= y < dialog.y + dialog.h):
+            return None
+        return {
+            "x": round((x - dialog.x) / max(dialog.w - 1, 1), 4),
+            "y": round((y - dialog.y) / max(dialog.h - 1, 1), 4),
+        }
 
     def _broadcast(self, message: dict) -> None:
         loop = self._loop
@@ -381,13 +468,24 @@ class MobileServer:
 
     def _deliver(self, message: dict) -> None:
         for client in list(self._clients):
-            _put_latest(client.outgoing, message)
+            self._queue(client, message)
+
+    def _queue(self, client: _Client, message: dict) -> None:
+        if message.get("type") == "captcha" and message.get("event") != "gone":
+            kept = client.outgoing.put_frame(message, _keep_appearance)
+        else:
+            kept = client.outgoing.put(message)
+        if not kept and client.closing is None:
+            # It reconnects and is sent the current state, which is all it missed.
+            self._log.warning("a mobile client stopped reading; its connection is closed")
+            self._clients.discard(client)
+            client.closing = asyncio.ensure_future(client.connection.close(1013, "too far behind"))
 
     def _reply(self, client: _Client, status: str) -> None:
         """Hands a command result back to the asyncio thread; called from the Tk thread."""
         loop = self._loop
         if loop is not None and loop.is_running():
-            loop.call_soon_threadsafe(_put_latest, client.outgoing, {"type": "result", "status": status})
+            loop.call_soon_threadsafe(self._queue, client, {"type": "result", "status": status})
 
     # -- asyncio thread --
 
@@ -496,7 +594,10 @@ class MobileServer:
         else:
             raise _HandshakeFailed("unauthorized")
         welcome.append(
-            {"type": "ready", "v": PROTOCOL, "pc_id": self._store.pc_id, "name": self._name, "interactive": self._interactive}
+            {
+                "type": "ready", "v": PROTOCOL, "pc_id": self._store.pc_id, "name": self._name,
+                **self._settings(), "push_topic": self._store.push_topic(device_id),
+            }
         )
         welcome.append(self._latest_state)
         return device_id, welcome
@@ -545,30 +646,56 @@ class MobileServer:
             # One broken client must never take the server down.
             self._log.exception("mobile client %s failed", address)
 
+    def _toggle_macro(self, client: _Client) -> None:
+        # Not behind the interaction switch: the key is one the user configured for
+        # exactly this, and pausing matters most when the answer is typed at the PC.
+        if self._on_macro is None or self._macro == MACRO_NONE:
+            self._queue(client, {"type": "result", "status": "macro_off"})
+            return
+        try:
+            self._on_macro(lambda status: self._reply(client, status))
+        except Exception:
+            self._log.exception("could not enqueue a macro toggle")
+            self._queue(client, {"type": "result", "status": "error"})
+
     def _command(self, client: _Client, raw: str | bytes) -> None:
         try:
             value = json.loads(raw)
             if isinstance(value, dict) and value.get("type") in ("push_register", "push_unregister"):
                 if value["type"] == "push_register":
-                    self._store.set_push_token(
-                        client.device_id, value.get("token"), value.get("platform")
-                    )
+                    topic = self._store.enable_push(client.device_id)
                 else:
-                    self._store.clear_push_token(client.device_id)
-                _put_latest(client.outgoing, {"type": "result", "status": "sent"})
+                    self._store.disable_push(client.device_id)
+                    topic = None
+                self._queue(client, {"type": "push", "topic": topic})
+                return
+            if isinstance(value, dict) and value.get("type") == "macro_toggle":
+                self._toggle_macro(client)
+                return
+            if isinstance(value, dict) and value.get("type") == "push_test":
+                topic = self._store.push_topic(client.device_id)
+                queued = (
+                    topic is not None
+                    and self._on_push_test is not None
+                    and self._on_push_test(
+                        topic, lambda delivered: self._reply(client, "sent" if delivered else "push_failed")
+                    )
+                )
+                if not queued:
+                    self._queue(client, {"type": "result", "status": "push_off"})
                 return
             command = parse_command(raw)
         except (UnicodeDecodeError, ValueError, TypeError, json.JSONDecodeError):
-            _put_latest(client.outgoing, {"type": "result", "status": "invalid"})
+            self._queue(client, {"type": "result", "status": "invalid"})
             return
         if not self._interactive:
-            _put_latest(client.outgoing, {"type": "result", "status": "stream_off"})
+            self._queue(client, {"type": "result", "status": "stream_off"})
             return
         try:
             self._on_command(command, lambda status: self._reply(client, status))
         except Exception:
             self._log.exception("could not enqueue a mobile command")
-            _put_latest(client.outgoing, {"type": "result", "status": "error"})
+            self._queue(client, {"type": "result", "status": "error"})
 
     async def _send(self, client: _Client) -> None:
         while True:
@@ -576,13 +703,8 @@ class MobileServer:
             await client.connection.send(json.dumps(message, separators=(",", ":")))
 
 
-def _put_latest(outgoing: asyncio.Queue, message: dict) -> None:
-    """Latest-wins delivery: a frame that could not be sent yet is replaced by a newer one."""
-    try:
-        outgoing.put_nowait(message)
-    except asyncio.QueueFull:
-        try:
-            outgoing.get_nowait()
-        except asyncio.QueueEmpty:
-            pass
-        outgoing.put_nowait(message)
+def _keep_appearance(unsent: dict, latest: dict) -> dict:
+    """A phone alerts only on "appeared", so the frame that replaces an unsent one carries it on."""
+    if unsent.get("event") == "appeared" and unsent.get("session_id") == latest.get("session_id"):
+        return {**latest, "event": "appeared"}
+    return latest

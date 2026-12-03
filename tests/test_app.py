@@ -8,7 +8,7 @@ import numpy as np
 from helpers import FakeSource, desktop_with_dialog, empty_desktop
 
 from fakes import FakeInput
-from neha_captcha.app import App, ActionPump, build_watcher, main, select_profiles, selfcheck
+from neha_captcha.app import MACRO_KEY_HOLD_S, App, ActionPump, build_watcher, main, select_profiles, selfcheck
 from neha_captcha.capture import Frame, GuardedSource, ScreenSource, WindowSource
 from neha_captcha.config import Config
 from neha_captcha.debug import save_debug_frame
@@ -119,12 +119,21 @@ class FakeMacroPanel:
         self.messages.append(text)
 
 
-def macro_app(inputs):
+class FakeMacroMobile:
+    def __init__(self):
+        self.macro = None
+
+    def set_macro(self, macro):
+        self.macro = macro
+
+
+def macro_app(inputs, hotkey="ctrl+alt+g"):
     app = App.__new__(App)
-    app.cfg = Config(macro_hotkey="ctrl+alt+g")
+    app.cfg = Config(macro_hotkey=hotkey)
     app._inputs = inputs
     app._macro_paused = False
     app.panel = FakeMacroPanel()
+    app.mobile = FakeMacroMobile()
     app.log = logging.getLogger("t")
     return app
 
@@ -144,13 +153,54 @@ def test_macro_button_sends_the_configured_combo_and_alternates_only_after_succe
 
 def test_macro_button_keeps_state_and_reports_a_failed_send(caplog):
     class BlockedInput(FakeInput):
-        def key_combo(self, *keys):
+        def key_combo(self, *keys, hold_s=0.0):
             raise OSError("SendInput was blocked")
 
     app = macro_app(BlockedInput([]))
-    app._toggle_macro()
+    replies = []
+    app._toggle_macro(replies.append)
     assert app._macro_paused is False and app.panel.paused is None
     assert "not sent" in app.panel.messages[-1] and "SendInput was blocked" in caplog.text
+    assert replies == ["error"] and app.mobile.macro is None
+
+
+def test_a_phone_toggle_presses_the_key_and_tells_every_phone_the_new_state():
+    calls = []
+    app = macro_app(FakeInput(calls))
+    replies = []
+    app._toggle_macro(replies.append)
+    assert calls == [("key_combo", "ctrl", "alt", "g")]
+    assert replies == ["sent"] and app.mobile.macro == "paused" and app.panel.paused is True
+    app._toggle_macro(replies.append)
+    assert replies == ["sent", "sent"] and app.mobile.macro == "running"
+
+
+def test_a_phone_toggle_without_a_configured_key_presses_nothing():
+    calls = []
+    app = macro_app(FakeInput(calls), hotkey="")
+    replies = []
+    app._toggle_macro(replies.append)
+    assert calls == [] and replies == ["macro_off"] and app._macro_paused is False
+
+
+def test_the_macro_key_is_held_long_enough_for_a_polling_macro_tool():
+    holds = []
+
+    class HoldInput(FakeInput):
+        def key_combo(self, *keys, hold_s=0.0):
+            holds.append(hold_s)
+
+    macro_app(HoldInput([]))._toggle_macro()
+    assert holds == [MACRO_KEY_HOLD_S] and holds[0] >= 0.03
+
+
+def test_a_queued_phone_macro_toggle_runs_on_the_action_pump():
+    actions = queue.Queue()
+    seen = []
+    pump = ActionPump(actions, FakeController(), logging.getLogger("t"), on_macro=seen.append)
+    reply = object()
+    actions.put(("macro_toggle", reply))
+    assert pump.process() is True and seen == [reply]
 
 
 class FakeController:
@@ -223,7 +273,7 @@ def test_version_is_the_same_everywhere():
     import neha_captcha
 
     project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
-    assert project["version"] == neha_captcha.__version__ == "0.4.0"
+    assert project["version"] == neha_captcha.__version__ == "0.5.1"
 
 
 def test_check_update_now_logs_a_newer_release(tmp_path):

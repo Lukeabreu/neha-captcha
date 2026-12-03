@@ -14,7 +14,7 @@ from websockets.exceptions import InvalidStatus
 
 from neha_captcha.profiles import Placement, Point, Rect
 from neha_captcha.watcher import Detection
-from neha_captcha.web import MAX_DRAG_POINTS, WebServer, parse_command
+from neha_captcha.web import LIVE_KEYS, MAX_DRAG_POINTS, MAX_LIVE_TEXT, WebServer, parse_command
 
 
 @pytest.fixture
@@ -118,12 +118,34 @@ def test_a_disconnect_leaves_the_server_ready_for_another_client(server):
     asyncio.run(exercise())
 
 
-def test_outgoing_queue_replaces_an_unsent_frame_with_the_latest():
+def test_a_result_and_the_frame_that_follows_it_both_arrive(server):
+    instance, _ = server
+
     async def exercise():
-        outgoing = asyncio.Queue(maxsize=1)
-        WebServer._put_latest(outgoing, ({"type": "frame", "frame_id": 1}, b"old"))
-        WebServer._put_latest(outgoing, ({"type": "frame", "frame_id": 2}, b"new"))
-        assert await outgoing.get() == ({"type": "frame", "frame_id": 2}, b"new")
+        async with connect(instance.websocket_url) as websocket:
+            assert json.loads(await websocket.recv()) == {"type": "waiting"}
+            # Queued back to back, as the Tk thread does after relaying a click.
+            instance.result("sent")
+            instance.publish(8, detection())
+            assert json.loads(await websocket.recv()) == {"type": "result", "status": "sent"}
+            assert json.loads(await websocket.recv())["frame_id"] == 8
+
+    asyncio.run(exercise())
+
+
+def test_a_later_viewer_starts_from_the_picture_not_from_an_old_result(server):
+    instance, _ = server
+
+    async def exercise():
+        async with connect(instance.websocket_url) as first:
+            await first.recv()
+            instance.publish(3, detection())
+            await first.recv()
+            await first.recv()
+            instance.result("sent")
+            assert json.loads(await first.recv()) == {"type": "result", "status": "sent"}
+        async with connect(instance.websocket_url) as second:
+            assert json.loads(await second.recv())["frame_id"] == 3
 
     asyncio.run(exercise())
 
@@ -139,9 +161,23 @@ def test_outgoing_queue_replaces_an_unsent_frame_with_the_latest():
         {"type": "click", "frame_id": 1, "x": float("nan"), "y": 0},
         {"type": "drag", "frame_id": 1, "points": [{"x": 0, "y": 0}]},
         {"type": "drag", "frame_id": 1, "points": [{"x": 0, "y": 0}] * (MAX_DRAG_POINTS + 1)},
+        {"type": "drag", "frame_id": 1, "points": [{"x": 0, "y": 0, "t": 0}, {"x": 1, "y": 1, "t": -1}]},
+        {"type": "drag", "frame_id": 1, "points": [{"x": 0, "y": 0, "t": 0}, {"x": 1, "y": 1, "t": True}]},
+        {"type": "drag", "frame_id": 1, "points": [{"x": 0, "y": 0, "t": 0}, {"x": 1, "y": 1, "t": 1e9}]},
         {"type": "answer", "frame_id": 1, "answer": " "},
         {"type": "answer", "frame_id": 1, "answer": "x\n"},
-        {"type": "key", "frame_id": 1, "key": "enter"},
+        {"type": "key", "frame_id": 1, "key": "f4"},
+        {"type": "key", "frame_id": 1, "key": "alt+f4"},
+        {"type": "key", "frame_id": 1, "key": ["enter"]},
+        {"type": "key", "key": "enter"},
+        {"type": "text", "frame_id": 1, "text": ""},
+        {"type": "text", "frame_id": 1, "text": "a\tb"},
+        {"type": "text", "frame_id": 1, "text": "line\n"},
+        {"type": "text", "frame_id": 1, "text": "x" * (MAX_LIVE_TEXT + 1)},
+        {"type": "text", "frame_id": 1, "text": 5},
+        {"type": "focus_input"},
+        {"type": "confirm"},
+        {"type": "confirm", "frame_id": 0},
     ],
 )
 def test_command_validation_rejects_malformed_or_unsupported_input(command):
@@ -157,3 +193,15 @@ def test_answer_is_trimmed_and_commands_are_normalised():
         "type": "drag", "frame_id": 4,
         "points": [{"x": 0.0, "y": 1.0}, {"x": 1.0, "y": 0.0}],
     }
+
+
+def test_live_typing_commands_keep_the_text_exactly_as_typed():
+    assert parse_command('{"type":"text","frame_id":3,"text":" a B\u00e7 "}') == {
+        "type": "text", "frame_id": 3, "text": " a B\u00e7 "
+    }
+    for key in LIVE_KEYS:
+        assert parse_command(json.dumps({"type": "key", "frame_id": 3, "key": key, "extra": 1})) == {
+            "type": "key", "frame_id": 3, "key": key
+        }
+    assert parse_command('{"type":"focus_input","frame_id":9,"x":0.5}') == {"type": "focus_input", "frame_id": 9}
+    assert parse_command('{"type":"confirm","frame_id":9}') == {"type": "confirm", "frame_id": 9}

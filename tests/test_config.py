@@ -39,6 +39,10 @@ def test_overrides_are_read(tmp_path):
         ("debug = 1", "debug"),
         ("interactive_view = 1", "interactive_view"),
         ("push_enabled = 1", "push_enabled"),
+        ('push_server = "ntfy.sh"', "push_server"),
+        ('push_server = "file:///etc/passwd"', "push_server"),
+        ('push_server = "https://ntfy.sh/?auth=x"', "push_server"),
+        ('push_server = ""', "push_server"),
         ('macro_hotkey = "g2"', "macro_hotkey"),
         ('profiles = "daeva"', "profiles"),
         ('update_check = "yes"', "update_check"),
@@ -109,8 +113,9 @@ TRICKY = Config(
     hotkey="ctrl+shift+f9",
     macro_hotkey="ctrl+alt+g",
     interactive_view=True,
+    stream_fps=20,
     push_enabled=True,
-    firebase_credentials="C:\\private\\firebase service-account.json",
+    push_server="https://ntfy.example.org:8443",
     sound_file="C:\\Users\\me\\sounds\\beep \"1\".wav",
     sound_repeat_s=0,
     update_check=False,
@@ -150,3 +155,12 @@ def test_validate_values_accepts_a_complete_set():
 def test_validate_values_reports_every_problem():
     cfg, problems = validate_values({"interval_ms": 1, "relay": "nope", "capture": "window"})
     assert len(problems) == 3 and cfg.interval_ms == 500 and cfg.relay == "paste" and cfg.capture == "screen"
+
+
+def test_the_live_picture_rate_is_a_whole_number_and_zero_switches_it_off(tmp_path):
+    (tmp_path / "config.toml").write_text("stream_fps = 0\n")
+    assert load_config(tmp_path / "config.toml")[0].stream_fps == 0
+    cfg, problems = validate_values({"stream_fps": -1})
+    assert cfg.stream_fps == 12 and len(problems) == 1
+    cfg, problems = validate_values({"stream_fps": 12.5})
+    assert cfg.stream_fps == 12 and len(problems) == 1

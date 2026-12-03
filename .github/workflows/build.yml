@@ -50,6 +50,7 @@ jobs:
       - name: Build exe
         run: >
           pyinstaller --noconfirm --onefile --windowed --name neha-captcha
+          --uac-admin
           --icon assets/icon.ico
           --paths src
           --add-data "profiles;profiles"
@@ -57,6 +58,9 @@ jobs:
           --add-data "web;web"
           --hidden-import pystray._win32
           run.py
+
+      - name: The exe asks Windows for administrator rights
+        run: python -c "import sys; sys.exit(0 if b'requireAdministrator' in open('dist/neha-captcha.exe', 'rb').read() else 'the exe has no requireAdministrator manifest')"
 
       - name: Self-check the built exe
         shell: pwsh
@@ -75,10 +79,16 @@ jobs:
           Remove-Item dist\neha-captcha.log, dist\config.toml -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0) { exit 1 }
 
+      - name: Name the exe after its version
+        shell: pwsh
+        run: |
+          $version = python -c "import sys; sys.path.insert(0, 'src'); import neha_captcha; print(neha_captcha.__version__)"
+          Move-Item dist\neha-captcha.exe "dist\neha-captcha-$version.exe"
+
       - uses: actions/upload-artifact@v7
         with:
           name: neha-captcha
-          path: dist/neha-captcha.exe
+          path: dist/neha-captcha-*.exe
           if-no-files-found: error
 
   release:
@@ -96,5 +106,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: >
-          gh release create "$GITHUB_REF_NAME" neha-captcha.exe
+          gh release create "$GITHUB_REF_NAME" neha-captcha-*.exe
           --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes

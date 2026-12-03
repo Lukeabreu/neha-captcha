@@ -38,6 +38,9 @@ _NAMED_KEYS = {
     "esc": 0x1B,
     "tab": 0x09,
     "space": 0x20,
+    "backspace": 0x08,
+    "pause": 0x13,
+    "scrolllock": 0x91,
 }
 
 

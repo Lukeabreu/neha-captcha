@@ -4,6 +4,7 @@ import hashlib
 import ipaddress
 import json
 import logging
+import threading
 import stat
 import sys
 
@@ -18,7 +19,9 @@ from neha_captcha.mobile import (
     PAIRING_TTL_S,
     MobileServer,
     PairedDevices,
+    PUSH_TOPIC,
     PairingError,
+    _keep_appearance,
     lan_ipv4,
 )
 from neha_captcha.profiles import Placement, Point, Rect
@@ -180,8 +183,10 @@ def test_qr_payload_has_every_field_and_decodes_back(mobile):
         "expires_at": int(NOW[0]) + PAIRING_TTL_S,
     }
     assert len(payload["pairing_token"]) >= 24
-    decoded, _, _ = cv2.QRCodeDetector().detectAndDecode(np.array(image.convert("L")))
+    # The plain QRCodeDetector fails to read about one in forty of these codes.
+    decoded, _, _ = cv2.QRCodeDetectorAruco().detectAndDecode(np.array(image.convert("L")))
     assert json.loads(decoded) == payload
+    assert image.width == image.height <= 320
 
 
 def test_reopening_the_qr_rotates_only_the_pairing_token(mobile):
@@ -216,7 +221,7 @@ def test_pair_success_returns_a_token_then_ready_and_state(mobile):
             assert paired["pc_id"] == store.pc_id and paired["name"] == "TEST-PC"
             assert paired["interactive"] is False and paired["auth_token"]
             assert json.loads(await ws.recv()) == {
-                "type": "ready", "v": 1, "pc_id": store.pc_id, "name": "TEST-PC", "interactive": False
+                "type": "ready", "v": 1, "pc_id": store.pc_id, "name": "TEST-PC", "interactive": False, "macro": "none", "push_server": None, "push_topic": None,
             }
             assert json.loads(await ws.recv()) == {"type": "waiting", "interactive": False}
             assert store.verify("phone-1", paired["auth_token"])
@@ -385,7 +390,7 @@ def test_captcha_appeared_carries_the_image_and_the_two_minute_expiry(mobile):
         ws, hello = await authed(server)
         async with ws:
             assert hello == [
-                {"type": "ready", "v": 1, "pc_id": server._store.pc_id, "name": "TEST-PC", "interactive": False},
+                {"type": "ready", "v": 1, "pc_id": server._store.pc_id, "name": "TEST-PC", "interactive": False, "macro": "none", "push_server": None, "push_topic": None},
                 {"type": "waiting", "interactive": False},
             ]
             server.publish_appeared(31, detection())
@@ -480,11 +485,11 @@ def test_state_toggles_reach_every_client_and_the_captcha_messages(mobile):
         ws, _ = await authed(server)
         async with ws:
             server.set_interactive(True)
-            assert json.loads(await ws.recv()) == {"type": "state", "interactive": True}
+            assert json.loads(await ws.recv()) == {"type": "state", "interactive": True, "macro": "none", "push_server": None}
             server.publish_appeared(31, detection())
             assert json.loads(await ws.recv())["interactive"] is True
             server.set_interactive(False)
-            assert json.loads(await ws.recv()) == {"type": "state", "interactive": False}
+            assert json.loads(await ws.recv()) == {"type": "state", "interactive": False, "macro": "none", "push_server": None}
             server.publish_updated(32, detection())
             assert json.loads(await ws.recv())["interactive"] is False
 
@@ -539,6 +544,34 @@ def test_commands_reach_the_app_and_the_result_comes_back(mobile):
             assert json.loads(await ws.recv()) == {"type": "result", "status": "sent"}
 
     asyncio.run(exercise())
+
+
+def test_a_result_and_the_session_end_right_after_it_both_arrive(mobile):
+    server, commands, _ = mobile
+    server.set_interactive(True)
+
+    async def exercise():
+        ws, _ = await authed(server)
+        async with ws:
+            server.publish_appeared(31, detection())
+            await ws.recv()
+            await ws.send(json.dumps({"type": "answer", "frame_id": 31, "answer": "abc"}))
+            _, reply = await asyncio.to_thread(_wait_for, commands)
+            # One pass of the Tk thread: the answer is relayed, then the dialog is seen to close.
+            reply("sent")
+            server.publish_gone()
+            assert json.loads(await ws.recv()) == {"type": "result", "status": "sent"}
+            assert json.loads(await ws.recv())["event"] == "gone"
+
+    asyncio.run(exercise())
+
+
+def test_the_frame_that_replaces_an_unsent_appearance_still_announces_it():
+    appeared = {"type": "captcha", "event": "appeared", "session_id": 4, "frame_id": 10}
+    updated = {"type": "captcha", "event": "updated", "session_id": 4, "frame_id": 11}
+    assert _keep_appearance(appeared, updated) == {**updated, "event": "appeared"}
+    assert _keep_appearance(updated, {**updated, "frame_id": 12})["event"] == "updated"
+    assert _keep_appearance({**appeared, "session_id": 3}, updated) == updated
 
 
 def _wait_for(items, timeout=2.0):
@@ -621,74 +654,133 @@ def test_a_failing_command_callback_does_not_stop_the_server(mobile):
 # -- remote push registration --
 
 
-def test_old_store_without_push_tokens_remains_compatible(tmp_path):
+def test_old_store_without_alert_topics_remains_compatible(tmp_path):
     path = tmp_path / "paired_devices.json"
     old = PairedDevices(path)
     old.set_token("phone-1", "auth-token")
     raw = json.loads(path.read_text())
-    raw.pop("push_tokens")
+    raw.pop("push_topics")
+    raw["push_tokens"] = {"phone-1": {"token": "a-legacy-registration", "platform": "ios"}}
     path.write_text(json.dumps(raw))
     store = PairedDevices(path)
     assert store.verify("phone-1", "auth-token")
-    assert store.push_registrations() == []
-    store.set_push_token("phone-1", "fcm-token", "ios")
-    assert store.push_registrations() == [("phone-1", "fcm-token", "ios")]
-    assert PairedDevices(path).push_registrations() == [("phone-1", "fcm-token", "ios")]
+    assert store.push_topics() == []
+    topic = store.enable_push("phone-1")
+    assert PairedDevices(path).push_topics() == [topic]
 
 
-def test_push_tokens_are_replaced_deduplicated_and_cleared(tmp_path):
+def test_each_phone_gets_its_own_unguessable_topic_that_stays_until_switched_off(tmp_path):
     store = PairedDevices(tmp_path / "paired_devices.json")
     store.set_token("phone-1", "one")
     store.set_token("phone-2", "two")
-    store.set_push_token("phone-1", "shared", "ios")
-    store.set_push_token("phone-2", "shared", "android")
-    assert store.push_registrations() == [("phone-2", "shared", "android")]
-    store.set_push_token("phone-2", "new", "android")
-    store.clear_push_token("phone-2", "shared")
-    assert store.push_registrations() == [("phone-2", "new", "android")]
-    store.clear_push_token("phone-2")
-    assert store.push_registrations() == []
+    first, second = store.enable_push("phone-1"), store.enable_push("phone-2")
+    assert first != second and all(PUSH_TOPIC.fullmatch(topic) for topic in (first, second))
+    assert store.enable_push("phone-1") == first and store.push_topic("phone-1") == first
+    assert store.push_topics() == [first, second]
+    store.disable_push("phone-1")
+    assert store.push_topic("phone-1") is None and store.push_topics() == [second]
+    assert store.enable_push("phone-1") != first
 
 
-@pytest.mark.parametrize("token,platform", [("", "ios"), (" bad", "ios"), ("token", "web")])
-def test_invalid_push_registration_is_rejected(tmp_path, token, platform):
+def test_pairing_again_forgets_the_alert_topic(tmp_path):
     store = PairedDevices(tmp_path / "paired_devices.json")
-    store.set_token("phone-1", "auth")
+    store.set_token("phone-1", "one")
+    store.enable_push("phone-1")
+    store.set_token("phone-1", "two")
+    assert store.push_topics() == []
+
+
+def test_an_unpaired_device_gets_no_topic(tmp_path):
+    store = PairedDevices(tmp_path / "paired_devices.json")
     with pytest.raises(ValueError):
-        store.set_push_token("phone-1", token, platform)
-    assert store.push_registrations() == []
+        store.enable_push("stranger")
+    assert store.push_topics() == []
 
 
-def test_push_registration_works_while_interaction_is_off(mobile):
+@pytest.mark.parametrize(
+    "topics",
+    [
+        {"phone-1": "short"},
+        {"phone-1": "neha-0123456789abcdef0123456789abcdef/../admin"},
+        {"phone-1": 5},
+        {"stranger": "neha-0123456789abcdef0123456789abcdef"},
+        ["neha-0123456789abcdef0123456789abcdef"],
+    ],
+)
+def test_a_damaged_topic_in_the_file_is_dropped_and_the_pairing_kept(tmp_path, topics):
+    path = tmp_path / "paired_devices.json"
+    old = PairedDevices(path)
+    old.set_token("phone-1", "auth-token")
+    raw = json.loads(path.read_text())
+    raw["push_topics"] = topics
+    path.write_text(json.dumps(raw))
+    store = PairedDevices(path)
+    assert store.verify("phone-1", "auth-token")
+    assert store.push_topics() == []
+
+
+def test_a_phone_switches_remote_alerts_on_and_off_while_interaction_is_off(mobile):
     server, commands, store = mobile
 
     async def exercise():
-        ws, _ = await authed(server)
+        ws, (ready, _) = await authed(server)
         async with ws:
-            await ws.send(json.dumps({"type": "push_register", "token": "private-fcm", "platform": "ios"}))
-            assert json.loads(await ws.recv()) == {"type": "result", "status": "sent"}
-            assert store.push_registrations() == [("phone-1", "private-fcm", "ios")]
+            assert ready["push_topic"] is None
+            await ws.send(json.dumps({"type": "push_register"}))
+            reply = json.loads(await ws.recv())
+            assert reply == {"type": "push", "topic": store.push_topic("phone-1")}
+            assert PUSH_TOPIC.fullmatch(reply["topic"])
+            await ws.send(json.dumps({"type": "push_register"}))
+            assert json.loads(await ws.recv()) == reply
             await ws.send(json.dumps({"type": "push_unregister"}))
-            assert json.loads(await ws.recv()) == {"type": "result", "status": "sent"}
-            assert store.push_registrations() == []
+            assert json.loads(await ws.recv()) == {"type": "push", "topic": None}
+            assert store.push_topics() == []
 
     asyncio.run(exercise())
     assert commands == []
 
 
-def test_invalid_push_command_does_not_replace_the_token(mobile):
+def test_a_reconnecting_phone_is_told_its_own_topic_and_no_other(mobile):
+    server, _, store = mobile
+
+    async def login(device_id, token):
+        ws = await connect(url(server))
+        await ws.send(json.dumps(
+            {"type": "auth", "v": 1, "pc_id": store.pc_id, "device_id": device_id, "token": token}
+        ))
+        return ws, json.loads(await ws.recv())
+
+    async def exercise():
+        token = await pair(server, "phone-1")
+        ws, ready = await login("phone-1", token)
+        async with ws:
+            assert ready["push_topic"] is None
+            await ws.recv()
+            await ws.send(json.dumps({"type": "push_register"}))
+            topic = json.loads(await ws.recv())["topic"]
+        ws, ready = await login("phone-1", token)
+        async with ws:
+            assert ready["push_topic"] == topic
+        ws, (ready, _) = await authed(server, "phone-2")
+        async with ws:
+            assert ready["push_topic"] is None
+
+    asyncio.run(exercise())
+
+
+def test_the_topic_is_never_logged(mobile, caplog):
     server, _, store = mobile
 
     async def exercise():
         ws, _ = await authed(server)
         async with ws:
-            await ws.send(json.dumps({"type": "push_register", "token": "existing", "platform": "android"}))
-            assert json.loads(await ws.recv())["status"] == "sent"
-            await ws.send(json.dumps({"type": "push_register", "token": "", "platform": "android"}))
-            assert json.loads(await ws.recv()) == {"type": "result", "status": "invalid"}
-            assert store.push_registrations() == [("phone-1", "existing", "android")]
+            await ws.send(json.dumps({"type": "push_register"}))
+            return json.loads(await ws.recv())["topic"]
 
-    asyncio.run(exercise())
+    with caplog.at_level(logging.DEBUG, "test-mobile"):
+        topic = asyncio.run(exercise())
+    ours = [record.getMessage() for record in caplog.records if record.name == "test-mobile"]
+    assert topic and not any(topic in line for line in ours)
 
 
 def test_remote_alert_callback_only_runs_for_a_new_appearance(tmp_path):
@@ -702,3 +794,258 @@ def test_remote_alert_callback_only_runs_for_a_new_appearance(tmp_path):
     server.publish_updated(2, detection())
     server.publish_gone()
     assert alerts == [(1, int(NOW[0] * 1000) + CAPTCHA_TTL_MS)]
+
+
+# -- settings the phone mirrors, and the macro pause key --
+
+
+def test_ready_tells_the_phone_about_the_macro_key_and_remote_alerts(mobile):
+    server, _, _ = mobile
+    server.set_macro("running")
+    server.set_push_server("https://ntfy.sh")
+
+    async def exercise():
+        ws, (ready, _) = await authed(server)
+        async with ws:
+            assert ready["macro"] == "running" and ready["push_server"] == "https://ntfy.sh"
+            assert ready["interactive"] is False
+
+    asyncio.run(exercise())
+
+
+def test_a_change_of_macro_state_or_alert_server_reaches_connected_phones(mobile):
+    server, _, _ = mobile
+
+    async def exercise():
+        ws, (ready, _) = await authed(server)
+        async with ws:
+            assert ready["macro"] == "none" and ready["push_server"] is None
+            server.set_macro("paused")
+            assert json.loads(await ws.recv()) == {
+                "type": "state", "interactive": False, "macro": "paused", "push_server": None,
+            }
+            server.set_push_server("https://ntfy.example.org")
+            assert json.loads(await ws.recv())["push_server"] == "https://ntfy.example.org"
+            server.set_macro("paused")
+            server.set_interactive(True)
+            assert json.loads(await ws.recv()) == {
+                "type": "state", "interactive": True, "macro": "paused", "push_server": "https://ntfy.example.org",
+            }
+
+    asyncio.run(exercise())
+
+
+def macro_server(tmp_path, on_macro):
+    return MobileServer(
+        PairedDevices(tmp_path / "paired_devices.json"), lambda command, reply: None,
+        name="TEST-PC", host="127.0.0.1", port=0, log=logging.getLogger("test-mobile"),
+        clock=lambda: NOW[0], on_macro=on_macro,
+    )
+
+
+def test_a_phone_can_press_the_macro_key_while_interaction_is_off(tmp_path, monkeypatch):
+    monkeypatch.setattr("neha_captcha.mobile.lan_ipv4", lambda: "192.168.1.20")
+    requests = []
+    server = macro_server(tmp_path, requests.append)
+    server.start()
+    server.set_macro("running")
+
+    async def exercise():
+        ws, _ = await authed(server)
+        async with ws:
+            await ws.send(json.dumps({"type": "macro_toggle"}))
+            for _ in range(200):
+                if requests:
+                    break
+                await asyncio.sleep(0.01)
+            assert len(requests) == 1
+            requests[0]("sent")
+            assert json.loads(await ws.recv()) == {"type": "result", "status": "sent"}
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        server.stop()
+
+
+def test_a_macro_toggle_without_a_configured_key_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr("neha_captcha.mobile.lan_ipv4", lambda: "192.168.1.20")
+    requests = []
+    server = macro_server(tmp_path, requests.append)
+    server.start()
+
+    async def exercise():
+        ws, _ = await authed(server)
+        async with ws:
+            await ws.send(json.dumps({"type": "macro_toggle"}))
+            assert json.loads(await ws.recv()) == {"type": "result", "status": "macro_off"}
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        server.stop()
+    assert requests == []
+
+
+def test_a_phone_asks_for_a_test_alert_on_its_own_topic(tmp_path, monkeypatch):
+    monkeypatch.setattr("neha_captcha.mobile.lan_ipv4", lambda: "192.168.1.20")
+    store = PairedDevices(tmp_path / "paired_devices.json")
+    tested = []
+    alerts_on = [False]
+    reaches_the_server = [True]
+
+    def on_push_test(topic, done):
+        tested.append(topic)
+        if alerts_on[0]:
+            # The real sender answers later, from its own thread.
+            threading.Thread(target=done, args=(reaches_the_server[0],)).start()
+        return alerts_on[0]
+
+    server = MobileServer(
+        store, lambda command, reply: None, name="TEST-PC", host="127.0.0.1", port=0,
+        log=logging.getLogger("test-mobile"), clock=lambda: NOW[0], on_push_test=on_push_test,
+    )
+    server.start()
+
+    async def exercise():
+        ws, _ = await authed(server)
+        async with ws:
+            await ws.send(json.dumps({"type": "push_test"}))
+            assert json.loads(await ws.recv()) == {"type": "result", "status": "push_off"}
+            assert tested == []
+            await ws.send(json.dumps({"type": "push_register"}))
+            topic = json.loads(await ws.recv())["topic"]
+            await ws.send(json.dumps({"type": "push_test"}))
+            assert json.loads(await ws.recv()) == {"type": "result", "status": "push_off"}
+            alerts_on[0] = True
+            await ws.send(json.dumps({"type": "push_test"}))
+            assert json.loads(await ws.recv()) == {"type": "result", "status": "sent"}
+            reaches_the_server[0] = False
+            await ws.send(json.dumps({"type": "push_test"}))
+            assert json.loads(await ws.recv()) == {"type": "result", "status": "push_failed"}
+            assert tested == [topic, topic, topic]
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        server.stop()
+
+
+# -- the PC's pointer, which a screen capture leaves out of the picture --
+
+
+def pointer_server(tmp_path, pointer, interactive=True):
+    server = MobileServer(
+        PairedDevices(tmp_path / "paired_devices.json"), lambda command, reply: None,
+        port=0, clock=lambda: NOW[0], pointer=pointer,
+    )
+    server.set_interactive(interactive)
+    return server
+
+
+def picture(server, frame_id):
+    shown = detection()
+    return server._captcha_message("updated", frame_id, shown, server._pointer_over(shown.placement.dialog))
+
+
+def test_a_frame_says_where_the_pointer_is_over_the_dialog(tmp_path):
+    # detection() places the dialog at (100, 200), 30 wide and 20 high.
+    where = [(100, 200)]
+    server = pointer_server(tmp_path, lambda: where[0])
+    assert picture(server, 1)["pointer"] == {"x": 0.0, "y": 0.0}
+    where[0] = (129, 219)
+    assert picture(server, 2)["pointer"] == {"x": 1.0, "y": 1.0}
+    where[0] = (115, 210)
+    pointer = picture(server, 3)["pointer"]
+    assert pointer == {"x": pytest.approx(15 / 29, abs=1e-4), "y": pytest.approx(10 / 19, abs=1e-4)}
+
+
+@pytest.mark.parametrize("position", [(99, 205), (130, 205), (110, 199), (110, 220), None])
+def test_a_pointer_away_from_the_dialog_is_not_reported(tmp_path, position):
+    server = pointer_server(tmp_path, lambda: position)
+    assert "pointer" not in picture(server, 1)
+
+
+def test_the_pointer_is_only_reported_while_phones_may_interact(tmp_path):
+    server = pointer_server(tmp_path, lambda: (110, 210), interactive=False)
+    assert "pointer" not in picture(server, 1)
+
+
+def test_a_pointer_that_cannot_be_read_does_not_stop_the_frame(tmp_path):
+    def unreadable():
+        raise OSError("GetCursorPos failed")
+
+    message = picture(pointer_server(tmp_path, unreadable), 1)
+    assert message["frame_id"] == 1 and "pointer" not in message
+
+
+# -- the live picture, sent between two checks from its own thread --
+
+
+def live_image(shade=10):
+    return np.full((20, 30, 3), shade, np.uint8)
+
+
+def test_a_live_picture_reaches_phones_as_an_update_of_the_same_frame(mobile):
+    server, _, _ = mobile
+
+    async def exercise():
+        ws, _ = await authed(server)
+        async with ws:
+            server.publish_appeared(31, detection())
+            appeared = json.loads(await ws.recv())
+            server.publish_live(31, detection(), live_image())
+            live = json.loads(await ws.recv())
+            assert (live["event"], live["frame_id"], live["session_id"]) == ("updated", 31, appeared["session_id"])
+            assert live["expires_at"] == appeared["expires_at"] and live["image"] != appeared["image"]
+
+    asyncio.run(exercise())
+
+
+def test_a_live_picture_that_shows_nothing_new_is_not_sent(tmp_path):
+    where = [(110, 210)]
+    server = pointer_server(tmp_path, lambda: where[0])
+    sent = []
+    server._broadcast = sent.append
+    server.publish_appeared(1, detection())
+    server.publish_live(1, detection(), live_image())
+    server.publish_live(1, detection(), live_image())
+    assert len(sent) == 2
+    where[0] = (111, 210)  # the pointer moved over an unchanged picture
+    server.publish_live(1, detection(), live_image())
+    server.publish_live(1, detection(), live_image(11))
+    assert len(sent) == 4 and server._latest_state is sent[-1]
+
+
+def test_a_live_picture_never_starts_or_outlives_a_session(tmp_path):
+    alerts = []
+    server = MobileServer(
+        PairedDevices(tmp_path / "paired_devices.json"), lambda command, reply: None, port=0,
+        clock=lambda: NOW[0], on_appeared=lambda session, expires: alerts.append(session),
+    )
+    sent = []
+    server._broadcast = sent.append
+    server.publish_live(1, detection(), live_image())
+    assert sent == [] and alerts == []
+    server.publish_appeared(1, detection())
+    server.publish_gone()
+    server.publish_live(1, detection(), live_image())
+    assert [message["event"] for message in sent] == ["appeared", "gone"] and alerts == [1]
+    assert server._latest_state["type"] == "waiting"
+
+
+def test_phones_count_as_viewers_only_while_connected(mobile):
+    server, _, _ = mobile
+
+    async def exercise():
+        assert not server.has_viewers()
+        ws, _ = await authed(server)
+        async with ws:
+            assert server.has_viewers()
+        for _ in range(50):
+            if not server.has_viewers():
+                break
+            await asyncio.sleep(0.02)
+        assert not server.has_viewers()
+
+    asyncio.run(exercise())

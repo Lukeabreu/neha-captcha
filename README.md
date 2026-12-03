@@ -55,7 +55,7 @@ panel never types or clicks in another program.
 You always solve the captcha yourself. The app never reads, recognises or guesses the text: there
 is no OCR, no model and no solving service in it. It notifies and relays, nothing else.
 
-One Python program, shipped as a single `neha-captcha.exe`. Windows only.
+One Python program, shipped as a single `neha-captcha-<version>.exe`. Windows only.
 
 ## Features
 
@@ -99,8 +99,9 @@ One Python program, shipped as a single `neha-captcha.exe`. Windows only.
 
 ## Quick start
 
-1. Download `neha-captcha.exe` from the [latest release](https://github.com/Lukeabreu/neha-captcha/releases/latest)
-   and put it in a folder of its own (it writes its config and log next to itself).
+1. Download `neha-captcha-<version>.exe` from the [latest release](https://github.com/Lukeabreu/neha-captcha/releases/latest)
+   and put it in a folder of its own (it writes its config and log next to itself). The file name
+   carries the version, so a newer exe sits beside the old one and reads the same `config.toml`.
 2. Run it. An icon appears in the tray; a `config.toml` with every setting and its default is
    written on first start.
 3. Run the program that shows the dialog in **windowed or borderless** mode.
@@ -108,8 +109,10 @@ One Python program, shipped as a single `neha-captcha.exe`. Windows only.
 
 The first start is unsigned, so Windows SmartScreen may ask for confirmation.
 
-If the other program runs as administrator, run neha-captcha as administrator too: Windows drops
-input sent from a normal process to an elevated one, and the panel will say so.
+The exe asks for administrator rights every time it starts, behind the Windows consent prompt.
+Many games run as administrator, and Windows drops answers, clicks and keys sent to such a program
+from an ordinary one. Run from source, it has only the rights it was started with, and the panel
+or the phone says so when that is not enough.
 
 ## The panel
 
@@ -130,12 +133,21 @@ icon opens Settings.
 ## Pausing an external macro
 
 Set **Macro › Pause/resume key** to the key or combo that toggles your external macro, such as
-`f13` or `ctrl+alt+g`. The captcha panel then has a **Pause macro** / **Resume macro** button.
-Pause the macro before entering the captcha and resume it after the dialog is solved.
+`f13`, `scrolllock` or `ctrl+alt+g`. The captcha panel then has a **Pause macro** / **Resume
+macro** button, and so does the mobile app for every paired phone. The phone's button works
+whether or not **Allow answers** is on: it can only press this one key. Pause the macro before
+entering the captcha and resume it after the dialog is solved.
 
-The button sends the key through Windows and changes its label only after a successful send. It
-cannot read the macro tool's actual state, so check that the macro stopped before typing. A failed
-send leaves the label unchanged and shows an error.
+The button sends the key through Windows, held for a twentieth of a second, and changes its label
+only after a successful send. It cannot read the macro tool's actual state, so check that the
+macro stopped before typing; pressing the real key yourself leaves the label one step behind. A
+failed send leaves the label unchanged and shows an error.
+
+The key is a simulated one. A tool that listens for Windows keys (AutoHotkey and similar) sees it.
+Macros that run from a hardware key of the device itself, as iCUE and G HUB assignments do, are
+started and stopped by that physical key and may not react to a simulated press: try the button
+with your tool before relying on it. A script that polls a lock key, such as a G HUB Lua script
+checking Scroll Lock, can be paused with `scrolllock`.
 
 Proprietary Corsair **G** keys, including G2, are not standard Windows keys and cannot be emitted
 directly by this feature. Configure the macro tool to toggle on a standard key or combo instead.
@@ -155,10 +167,17 @@ The optional page can click or drag on the original dialog and send an answer th
 These commands use synthetic input, which the game may reject; the desktop panel does not use them.
 
 Frames are JPEG images and commands are JSON messages over a WebSocket. Coordinates are relative
-to the pictured dialog and carry a frame ID: if a newer screen check finds that the dialog moved
-or changed, an interaction based on the old picture is refused. A missed check also blocks input
-until the dialog is found again. Clicks and drags retain the foreground-window, covered-window and
-elevation checks, and restore the pointer and previous focus afterwards.
+to the pictured dialog and carry a frame ID. A new frame goes out on every screen check, so an
+interaction usually names one that is a check or two old; it is relayed as long as the dialog is
+still where that frame showed it, and refused if the dialog has moved since or the frame belongs
+to an earlier appearance. A missed check also blocks input until the dialog is found again. Clicks
+and drags retain the foreground-window, covered-window and elevation checks. From the local page
+they restore the pointer and previous focus afterwards; from a phone they leave both in the
+dialog's window, since whoever is on the phone is not using this PC.
+
+A click holds the button briefly before releasing it, and a drag is replayed at the pace it was
+made (each point may carry `t`, milliseconds since the press; a drag longer than three seconds is
+compressed to three). Without that pacing a game reads the whole gesture as a single instant.
 
 The local server listens only on `127.0.0.1`, on a random available port. It is not exposed to the
 LAN or internet. In `relay = "focus"` mode the page is read-only. If it cannot start, the desktop
@@ -176,25 +195,53 @@ Android. To pair a phone:
 
 The phone receives the captcha image and a two-minute countdown even when **Allow answers** is off.
 In that default mode it tells you to open the game on your PC and offers no remote input. With the
-switch on, answer, tap and drag commands use the same frame and window protections as the local
+switch on, tap, drag and typing commands use the same frame and window protections as the local
 WebSocket view. Turning the switch off also invalidates mobile commands already waiting in the
 desktop queue.
 
+The phone types live: what you type on its keyboard is entered in the dialog's window key by key,
+through the `typing` setting, with no separate answer to send. Opening the phone keyboard clicks
+the profile's answer field first, and the app's **Confirm** button clicks the profile's confirm
+point, which lies outside the picture. Only text and the Backspace, Enter, Tab and Esc keys are accepted,
+one at a time and only while a captcha is on screen: there are no modifiers or shortcuts, so a
+paired phone cannot drive the rest of the PC.
+
+While a captcha is on screen and a phone is connected, the phone gets a live picture: the dialog's
+own rectangle is read again `stream_fps` times a second (12 by default, at most 30) and sent when
+it changed, so a click or a key is seen as it lands. Nothing but that rectangle is read or sent,
+and the dialog is still looked for only once per `interval_ms`. `stream_fps = 0` goes back to one
+picture per check.
+
+A screen capture leaves the mouse pointer out, so with the switch on each picture also says where
+the PC's pointer is over the dialog (`pointer`, as fractions of it; absent when it is elsewhere),
+and the app draws it there.
+
 Pairing uses a short-lived QR credential followed by a per-device auth token. The desktop stores
-only auth-token hashes, plus FCM registrations when remote push is enabled, in the owner-only
-`paired_devices.json`. Tokens, QR payloads and answers are never logged. The WebSocket is plaintext
+only auth-token hashes, plus each phone's alert topic when it has remote alerts on, in the
+owner-only `paired_devices.json`. Tokens, QR payloads and answers are never logged. The WebSocket is plaintext
 transport intended for a trusted LAN, not the internet.
 
-The running app can always show local notifications driven by its WebSocket. Optional remote push
-also works while the app is suspended: Firebase Cloud Messaging delivers to Android and through
-APNs to iOS. To enable it, follow the Firebase/APNs setup in the mobile repository, then select
-**Settings › Phone › Remote push** and your Firebase service-account JSON in **Firebase account**.
-Keep that credential private and outside the app folder; it is never bundled or sent to a phone.
+The running app can always show local notifications driven by its WebSocket. Remote alerts also
+reach a phone whose app is closed, on iOS and Android, through [ntfy](https://ntfy.sh): no account,
+no Apple developer membership and no Firebase project are involved.
 
-Remote alerts contain only the PC/session identifiers and expiry, never the captcha image or answer.
-They are sent once for a new captcha, not for image updates or dismissal. Push works outside the LAN,
-but pairing, pictures and interactive commands still require the authenticated LAN WebSocket. An
-iOS simulator can show the layout but cannot receive cloud FCM; test remote push on a physical phone.
+1. Install the ntfy app on the phone.
+2. On the PC, turn on **Settings › Phone › Remote alerts**.
+3. In the mobile app, open the paired PC, turn on **Alerts while the app is closed** and follow the
+   button that subscribes the ntfy app to this phone's topic.
+
+Each paired phone has its own random topic, made by this PC when the phone turns alerts on and
+handed to it over the paired connection. Turning alerts off on the phone, or pairing it again,
+makes the PC forget the topic. The PC publishes one message per new captcha to each registered
+phone, not for image updates or dismissal. The message holds a fixed text and the PC's name, never
+the captcha image or answer. Anyone who learns a topic could read those alerts, so it is kept only
+in the owner-only pairing file and never logged.
+
+**ntfy server** is `https://ntfy.sh` unless you change it. The public server allows 250 messages
+a day from one network address; a captcha sends one message per registered phone. A server of your
+own lifts that limit and works for Android, but an iPhone only receives instantly through ntfy.sh,
+so a self-hosted server must still forward to it. The alert needs internet on both sides, while
+pairing, pictures and answers still use the LAN connection.
 
 Both presentation options retain the capture limits: a minimised window, an unavailable monitor
 and a hidden dialog in `capture = "screen"` mode still cannot provide a picture.
@@ -204,7 +251,7 @@ and a hidden dialog in `capture = "screen"` mode still cannot provide a picture.
 Detection works on whatever is on screen, so a picture or a video of the dialog is enough to see
 the alert and the panel. To try the complete desktop flow, use the test page:
 
-1. Start `neha-captcha.exe`.
+1. Start the exe.
 2. Save [`tools/test-dialog.html`](tools/test-dialog.html) and open it in a browser, maximised.
    It shows the reference dialog with a real text field and a real Confirm button where the
    profile expects them.
@@ -221,7 +268,13 @@ another window first. With `capture = "screen"` the page has to stay visible (a 
 or side by side); to test with the browser covered, set `capture = "window"` and
 `window_title = "neha-captcha test dialog"`.
 
-`scripts/make_test_page.py` regenerates the page from the profile.
+[`tools/test-game.html`](tools/test-game.html) is the same test over a screenshot of the game:
+the dialog sits in the middle of the scene at the size of the browser window, with a real field
+and a real Confirm button over the painted ones. Its bottom bar also names every click (and
+where it landed), every drag and the last keys pressed, which shows what a phone's taps and
+live typing did. Its window title is `neha-captcha test: dialog over the game`.
+
+`scripts/make_test_page.py` regenerates both pages.
 
 ## Relay modes
 
@@ -272,10 +325,11 @@ with its explanations, so hand-written comments in it are not kept.
 | `key_delay_ms` | `30` | Pause between each click and key |
 | `paste_settle_ms` | `100` | For `paste`: wait before the clipboard is put back |
 | `hotkey` | `"ctrl+alt+c"` | Global hotkey to bring the captcha window forward |
-| `macro_hotkey` | `""` | Standard key/combo for the panel's macro pause/resume button |
-| `interactive_view` | `false` | Allow answers/clicks/drags from localhost and paired phones; phone images/alerts work either way |
-| `push_enabled` | `false` | Send metadata-only alerts through FCM/APNs while the phone app is suspended |
-| `firebase_credentials` | `""` | Private Firebase service-account JSON on this PC; required when remote push is on |
+| `macro_hotkey` | `""` | Standard key/combo pressed by the macro pause/resume button on the panel and on paired phones |
+| `interactive_view` | `false` | Allow answers/clicks/drags from localhost and clicks/drags/live typing from paired phones; phone images/alerts work either way |
+| `stream_fps` | `12` | Pictures of the captcha sent to a connected phone each second (at most 30); `0` sends one per check |
+| `push_enabled` | `false` | Alert paired phones through ntfy when a captcha appears, also while the phone app is closed |
+| `push_server` | `"https://ntfy.sh"` | The ntfy server alerts are published to; the ntfy app on the phone must use the same one |
 | `sound_file` | `""` | A `.wav` to use instead of the built-in alert |
 | `sound_repeat_s` | `10` | Seconds between repeats while unanswered; `0` plays once |
 | `update_check` | `true` | Look for newer releases |
@@ -372,7 +426,9 @@ A minimised window cannot be captured.
 **The panel says "could not focus the window".** Windows refused to bring the other window
 forward, or something still covers the dialog's text field. Nothing was typed.
 
-**The panel says "run neha-captcha as administrator".** The other program is elevated.
+**The panel or the phone says "run neha-captcha as administrator".** The other program is elevated
+and this one is not. The released exe always starts elevated; this appears with an older exe or
+when running from source.
 
 **The panel says "the dialog is not on screen right now".** The dialog was not found on the
 latest check, so nothing was sent. If it is still there, press Enter again.
@@ -399,20 +455,21 @@ window; use borderless or windowed mode.
 - Exclusive-fullscreen programs cannot show the panel on top and cannot be captured in `window`
   mode.
 - A program protected against synthetic input may ignore or act on the optional web `paste`,
-  `type`, click and drag relays. The desktop panel sends no synthetic input.
+  `type`, click and drag relays and on a phone's live typing. The desktop panel sends no synthetic
+  input.
 - `window` capture assumes the target is DPI aware.
 - The exe is not code signed.
 
 ## Where the data lives
 
-The app writes these files next to the exe. Keep the Firebase service-account JSON elsewhere:
+The app writes these files next to the exe:
 
 | File | What |
 | --- | --- |
 | `config.toml` | Settings |
 | `neha-captcha.log` | Detection and relay events, rotated at 1 MB (the typed answer is never logged) |
 | `neha-captcha-crash.log` | Written only if the app dies inside native code; empty otherwise |
-| `paired_devices.json` | Stable PC ID, SHA-256 hashes of auth tokens, and FCM registrations; owner-only file, never logged |
+| `paired_devices.json` | Stable PC ID, SHA-256 hashes of auth tokens, and each phone's alert topic; owner-only file, never logged |
 | `profiles/` | Your own profiles (optional) |
 | `debug/` | Last frame per profile and pictures of the screen from the last five times a dialog was lost, only with `debug = true` |
 
@@ -430,7 +487,7 @@ src/neha_captcha/
   relay.py        answer, click and drag relay sequences
   web.py          localhost HTTP/WebSocket server
   mobile.py       authenticated LAN phone pairing and captcha delivery
-  push.py         asynchronous metadata-only FCM/APNs alerts
+  push.py         asynchronous metadata-only ntfy alerts
   pairing.py      the QR pairing window
   panel.py        the visual Tk panel and Go to window button
   settings.py     the settings window
@@ -455,7 +512,7 @@ python -m venv .venv
 .venv/bin/python scripts/preview_panel.py panel.png   # render the panel to a picture
 ```
 
-`neha-captcha.exe --check-update` runs one update check and writes the outcome to the log.
+Starting the exe with `--check-update` runs one update check and writes the outcome to the log.
 
 `python run.py` starts the app (Windows). `python run.py --selfcheck` loads the config and
 profiles, captures one frame, runs detection, builds the panel and the tray icon, then exits

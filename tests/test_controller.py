@@ -51,6 +51,8 @@ class Rig:
         self.targets = []
         self.focused = []
         self.web_commands = []
+        self.stays = []
+        self.typed = []
         self.web_statuses = []
         self.web_frames = []
         self.sessions = []
@@ -65,6 +67,7 @@ class Rig:
             clock=lambda: self.now,
             log=logging.getLogger("test"),
             interact=self._interact,
+            type_keys=self._type_keys,
             on_frame=lambda frame_id, detection: self.web_frames.append(
                 (frame_id, detection.profile_name if detection else None)
             ),
@@ -84,8 +87,13 @@ class Rig:
         self.focused.append(detection.placement)
         return self.result
 
-    def _interact(self, command, detection):
+    def _interact(self, command, detection, stay):
         self.web_commands.append((command, detection.placement))
+        self.stays.append(stay)
+        return self.result
+
+    def _type_keys(self, command, detection):
+        self.typed.append((command, detection.placement))
         return self.result
 
 
@@ -324,9 +332,48 @@ def test_web_frames_get_fresh_ids_and_commands_use_the_latest_detection():
     assert rig.web_statuses == ["sent", "sent"]
 
 
+MOVED = Placement(Rect(5, 5, 10, 10), Point(300, 400), Point(310, 500))
+
+
 def test_web_command_for_an_old_frame_is_rejected_after_the_dialog_moves():
     rig = Rig()
+    rig.c.handle([Appeared(det()), Updated(Detection("daeva", MOVED, det().crop, 0.99, 1.0))])
+    rig.c.web_input({"type": "click", "frame_id": 1, "x": 0.2, "y": 0.3})
+    assert rig.web_commands == [] and rig.web_statuses == ["stale"]
+
+
+def test_web_command_for_an_earlier_frame_is_relayed_while_the_dialog_stays_put():
+    # A new frame goes out on every check, so a tap usually names one that is a check or two old.
+    rig = Rig()
+    rig.c.handle([Appeared(det()), Updated(det()), Updated(det())])
+    rig.c.web_input({"type": "click", "frame_id": 1, "x": 0.2, "y": 0.3})
+    assert [command[1] for command in rig.web_commands] == [PL]
+    assert rig.web_statuses == ["sent"]
+
+
+def test_web_command_from_before_a_move_stays_rejected_after_later_frames():
+    rig = Rig()
+    moved = Detection("daeva", MOVED, det().crop, 0.99, 1.0)
+    rig.c.handle([Appeared(det()), Updated(moved), Updated(moved)])
+    rig.c.web_input({"type": "click", "frame_id": 1, "x": 0.2, "y": 0.3})
+    rig.c.web_input({"type": "click", "frame_id": 2, "x": 0.2, "y": 0.3})
+    assert [command[1] for command in rig.web_commands] == [MOVED]
+    assert rig.web_statuses == ["stale", "sent"]
+
+
+@pytest.mark.parametrize("frame_id", [4, 0, -1, None, "1", 1.0])
+def test_web_command_for_a_frame_that_was_never_sent_is_rejected(frame_id):
+    rig = Rig()
     rig.c.handle([Appeared(det()), Updated(det())])
+    rig.c.web_input({"type": "click", "frame_id": frame_id, "x": 0.2, "y": 0.3})
+    assert rig.web_commands == [] and rig.web_statuses == ["stale"]
+
+
+def test_web_command_from_an_earlier_session_is_rejected():
+    rig = Rig()
+    rig.c.handle([Appeared(det())])
+    rig.c.handle([Gone("daeva")])
+    rig.c.handle([Appeared(det())])
     rig.c.web_input({"type": "click", "frame_id": 1, "x": 0.2, "y": 0.3})
     assert rig.web_commands == [] and rig.web_statuses == ["stale"]
 
@@ -386,3 +433,68 @@ def test_mobile_command_rechecks_the_switch_on_the_tk_thread():
     rig.c.handle([Appeared(det())])
     rig.c.mobile_input({"type": "click", "frame_id": 1, "x": 0.2, "y": 0.3}, replies.append)
     assert len(rig.web_commands) == 1 and replies[-1] == "sent"
+
+
+def test_a_phone_gesture_keeps_the_focus_and_a_local_view_gesture_gives_it_back():
+    rig = Rig(cfg=Config(interactive_view=True))
+    rig.c.handle([Appeared(det())])
+    click = {"type": "click", "frame_id": 1, "x": 0.2, "y": 0.3}
+    rig.c.mobile_input(click, lambda status: None)
+    rig.c.web_input(click)
+    assert rig.stays == [True, False]
+
+
+def test_a_phone_types_live_and_focuses_the_answer_field():
+    rig = Rig(cfg=Config(interactive_view=True))
+    replies = []
+    rig.c.handle([Appeared(det())])
+    rig.c.mobile_input({"type": "focus_input", "frame_id": 1}, replies.append)
+    rig.c.mobile_input({"type": "text", "frame_id": 1, "text": "ab"}, replies.append)
+    rig.c.mobile_input({"type": "key", "frame_id": 1, "key": "enter"}, replies.append)
+    rig.c.mobile_input({"type": "confirm", "frame_id": 1}, replies.append)
+    assert replies == ["sent", "sent", "sent", "sent"]
+    assert [command["type"] for command, _ in rig.web_commands] == ["focus_input", "confirm"]
+    assert rig.stays == [True, True]
+    assert [command["type"] for command, _ in rig.typed] == ["text", "key"]
+    assert rig.relayed == [] and rig.panel.visible
+
+
+def test_live_typing_obeys_the_frame_the_switch_and_focus_mode():
+    off = Rig(cfg=Config(interactive_view=False))
+    replies = []
+    off.c.handle([Appeared(det())])
+    off.c.mobile_input({"type": "text", "frame_id": 1, "text": "a"}, replies.append)
+    stale = Rig(cfg=Config(interactive_view=True))
+    stale.c.handle([Appeared(det())])
+    stale.c.mobile_input({"type": "text", "frame_id": 7, "text": "a"}, replies.append)
+    focus = Rig(cfg=Config(interactive_view=True, relay="focus"))
+    focus.c.handle([Appeared(det())])
+    focus.c.mobile_input({"type": "key", "frame_id": 1, "key": "enter"}, replies.append)
+    assert replies == ["stream_off", "stale", "focus_mode"]
+    assert off.typed == stale.typed == focus.typed == []
+
+
+def test_the_local_view_cannot_type_live_into_the_game():
+    rig = Rig(cfg=Config(interactive_view=True))
+    rig.c.handle([Appeared(det())])
+    for command in (
+        {"type": "text", "frame_id": 1, "text": "a"},
+        {"type": "key", "frame_id": 1, "key": "enter"},
+        {"type": "focus_input", "frame_id": 1},
+        {"type": "confirm", "frame_id": 1},
+    ):
+        rig.c.web_input(command)
+    assert rig.typed == [] and rig.web_commands == [] and rig.web_statuses == ["invalid"] * 4
+
+
+def test_a_live_typing_failure_is_reported_without_the_text(caplog):
+    rig = Rig(cfg=Config(interactive_view=True))
+
+    def boom(command, detection):
+        raise OSError("SendInput was blocked")
+
+    rig.c._type_keys = boom
+    replies = []
+    rig.c.handle([Appeared(det())])
+    rig.c.mobile_input({"type": "text", "frame_id": 1, "text": "s3cret"}, replies.append)
+    assert replies == ["error"] and "s3cret" not in caplog.text

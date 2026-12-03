@@ -16,7 +16,7 @@ class InputBackend(Protocol):
     def mouse_down(self, x: int, y: int) -> None: ...
     def mouse_move(self, x: int, y: int) -> None: ...
     def mouse_up(self, x: int, y: int) -> None: ...
-    def key_combo(self, *keys: str) -> None: ...
+    def key_combo(self, *keys: str, hold_s: float = 0.0) -> None: ...
     def type_scancode(self, text: str) -> None: ...
     def type_unicode(self, text: str) -> None: ...
 
@@ -33,6 +33,14 @@ class ClipboardBackend(Protocol):
     def snapshot(self) -> object: ...
     def restore(self, snapshot: object) -> None: ...
     def set_text(self, text: str) -> None: ...
+
+
+# A press and its release, or a jump across the dialog, that land in the same
+# rendered frame are read by games as no click or no drag at all.
+PRESS_HOLD_S = 0.04
+DRAG_STEP_S = 0.012
+MAX_DRAG_STEP_S = 0.25
+MAX_DRAG_S = 3.0
 
 
 class RelayResult(enum.Enum):
@@ -103,11 +111,21 @@ def relay_interaction(
     sleep: Callable[[float], None] = time.sleep,
     restore_to: int | None = None,
     target: int | None = None,
+    stay: bool = False,
 ) -> RelayResult:
-    """Relays one complete click or drag to the latest dialog placement."""
+    """Relays one complete click or drag to the latest dialog placement.
+
+    `stay` leaves the pointer and the focus where the gesture put them, for
+    someone driving the dialog from another device: giving the focus back to
+    the window they left would take it away from the field they just clicked.
+    """
     kind = command.get("type")
     if kind == "click":
         points = [_dialog_point(command, placement.dialog)]
+    elif kind == "focus_input":
+        points = [(placement.input.x, placement.input.y)]
+    elif kind == "confirm":
+        points = [(placement.confirm.x, placement.confirm.y)]
     elif kind == "drag":
         raw_points = command.get("points")
         if not isinstance(raw_points, list) or not 2 <= len(raw_points) <= 64:
@@ -121,18 +139,76 @@ def relay_interaction(
         return prepared
     target, back_to, cursor = prepared
     try:
-        if kind == "click":
-            inp.click(*points[0])
-        else:
-            try:
-                inp.mouse_down(*points[0])
-                for point in points[1:-1]:
+        try:
+            inp.mouse_down(*points[0])
+            sleep(PRESS_HOLD_S)
+            if kind == "drag":
+                for point, pause in zip(points[1:], _drag_pauses(raw_points), strict=True):
                     inp.mouse_move(*point)
-            finally:
-                inp.mouse_up(*points[-1])
+                    sleep(pause)
+        finally:
+            inp.mouse_up(*points[-1])
     finally:
-        _restore_input(inp, win, cursor, back_to, target)
+        if not stay:
+            _restore_input(inp, win, cursor, back_to, target)
     return RelayResult.SENT
+
+
+def relay_keys(
+    command: dict,
+    placement: Placement,
+    cfg: Config,
+    inp: InputBackend,
+    win: WindowBackend,
+    sleep: Callable[[float], None] = time.sleep,
+    target: int | None = None,
+) -> RelayResult:
+    """Types live text or presses one key in the dialog's window, which keeps the focus.
+
+    Nothing is clicked first: the keys go wherever that window's caret is.
+    """
+    point = placement.input
+    target = target or win.window_at(point.x, point.y)
+    if not target:
+        return RelayResult.NO_WINDOW
+    if win.is_elevated(target) and not win.self_elevated():
+        return RelayResult.NEEDS_ADMIN
+    if win.foreground() != target:
+        win.set_foreground(target)
+        sleep(cfg.key_delay_ms / 1000)
+    if win.foreground() != target:
+        return RelayResult.NOT_FOCUSED
+    if command.get("type") == "text":
+        _type(command["text"], cfg.typing, inp)
+    elif command.get("type") == "key":
+        inp.key_combo(command["key"])
+    else:
+        raise ValueError("unknown key command")
+    return RelayResult.SENT
+
+
+def _drag_pauses(raw_points: list) -> list[float]:
+    """Seconds to wait after each move, following the gesture's own timing when it was sent.
+
+    Each point may carry `t`, milliseconds since the gesture began. Without usable
+    times the moves are evenly paced. A long gesture is compressed to MAX_DRAG_S,
+    since the Tk thread relays it and nothing else runs meanwhile.
+    """
+    times = [point.get("t") for point in raw_points]
+    timed = all(
+        isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
+        for value in times
+    ) and all(later >= earlier for earlier, later in zip(times, times[1:]))
+    if timed:
+        pauses = [min((later - earlier) / 1000, MAX_DRAG_STEP_S) for earlier, later in zip(times, times[1:])]
+    else:
+        pauses = [DRAG_STEP_S] * (len(raw_points) - 1)
+    total = sum(pauses)
+    if total > MAX_DRAG_S:
+        pauses = [pause * MAX_DRAG_S / total for pause in pauses]
+    # The last pause is the hold before release, so the final position registers.
+    pauses[-1] = max(pauses[-1], PRESS_HOLD_S)
+    return pauses
 
 
 def _dialog_point(point: object, dialog) -> tuple[int, int]:

@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>neha-captcha test: dialog over the game</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --panel: #1f2023; --panel-2: #2a2b2f; --fg: #f4f4f5; --muted: #a1a1aa;
+          --border: #2e2f33; --brand: #8b7bff; --hot: #f5c542; --ok: #22c55e; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: #000; color: var(--fg); font: 14px/1.45 "Segoe UI", -apple-system, sans-serif;
+         display: flex; flex-direction: column; }
+  .stage { flex: 1; min-height: 0; overflow: auto; display: flex; }
+  /* --u is one pixel of the original screenshot at the size the scene is drawn. */
+  .scene { position: relative; flex: none; margin: auto; aspect-ratio: {{WIDTH}} / {{HEIGHT}}; --u: 1px;
+           user-select: none; touch-action: none; }
+  .scene.hidden { visibility: hidden; }
+  .scene img { display: block; width: 100%; height: 100%; pointer-events: none; }
+  .scene > input, .scene > button, .scene > .spot { position: absolute; margin: 0; }
+  #answer { background: #1c2125; color: #e8eaec; border: 0; border-radius: 0; outline: none; user-select: text;
+            padding: 0 calc(var(--u) * 4); font: 600 calc(var(--u) * 11.5) "Segoe UI", -apple-system, sans-serif; }
+  #answer::placeholder { color: #687073; opacity: 1; }
+  #answer:focus { box-shadow: inset 0 0 0 calc(var(--u) * 1) var(--brand); }
+  #confirm { background: #1c252c; color: #80858a; border: 0; border-radius: calc(var(--u) * 2); padding: 0;
+             font: 600 calc(var(--u) * 12.5) "Segoe UI", -apple-system, sans-serif; cursor: pointer; }
+  #confirm:active { background: var(--brand); color: #fff; }
+  .spot { background: transparent; border: 0; padding: 0; }
+  #refresh { cursor: pointer; border-radius: 50%; }
+  #refresh:active { background: rgba(139, 123, 255, .5); }
+  .mark { position: absolute; width: calc(var(--u) * 22); height: calc(var(--u) * 22); border-radius: 50%;
+          border: calc(var(--u) * 2) solid var(--hot); transform: translate(-50%, -50%); pointer-events: none;
+          animation: fade 1.5s ease-out forwards; }
+  .mark.end { border-color: var(--ok); }
+  @keyframes fade { from { opacity: 1; } to { opacity: 0; } }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 20px;
+         background: var(--panel); border-top: 1px solid var(--border); }
+  .bar button, .bar select { font: inherit; color: inherit; background: var(--panel-2); border: 1px solid var(--border);
+                             border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  .bar button.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+  .eyebrow { text-transform: uppercase; letter-spacing: .12em; font-size: 11px; font-weight: 600; color: var(--muted); }
+  #countdown { color: var(--hot); min-width: 8ch; }
+  .log { margin-left: auto; text-align: right; }
+  .log div { color: var(--muted); }
+  #result { font-weight: 600; }
+  .got { color: var(--ok) !important; }
+</style>
+</head>
+<body>
+  <div class="stage" id="stage">
+    <div class="scene" id="scene">
+      <img alt="" src="data:image/jpeg;base64,{{IMAGE}}">
+      <div class="spot" id="picture" data-rect="{{PICTURE}}" style="{{PICTURE_STYLE}}"></div>
+      <button class="spot" id="refresh" type="button" aria-label="Another picture" data-rect="{{REFRESH}}" style="{{REFRESH_STYLE}}"></button>
+      <input id="answer" autocomplete="off" spellcheck="false" placeholder="Enter text within the time limit." data-rect="{{FIELD}}" style="{{FIELD_STYLE}}">
+      <button id="confirm" type="button" data-rect="{{CONFIRM}}" style="{{CONFIRM_STYLE}}">Confirm</button>
+    </div>
+  </div>
+  <div class="bar">
+    <span class="eyebrow">Game test</span>
+    <button id="toggle" type="button">Hide</button>
+    <button id="later" type="button" class="primary">Hide now, show in 8 s</button>
+    <label>Size
+      <select id="size">
+        <option value="fit" selected>Fit the window</option>
+        <option value="960">960 px</option>
+        <option value="1280">1280 px</option>
+        <option value="1440">1440 px</option>
+        <option value="1920">1920 px</option>
+      </select>
+    </label>
+    <span id="countdown"></span>
+    <div class="log">
+      <div id="result">nothing received yet</div>
+      <div id="pointer">no click yet</div>
+      <div id="keys">no key yet</div>
+    </div>
+  </div>
+<script>
+  const WIDTH = {{WIDTH}}, HEIGHT = {{HEIGHT}};
+  const stage = document.getElementById('stage');
+  const scene = document.getElementById('scene');
+  const answer = document.getElementById('answer');
+  const result = document.getElementById('result');
+  const pointer = document.getElementById('pointer');
+  const keys = document.getElementById('keys');
+  const toggle = document.getElementById('toggle');
+  const size = document.getElementById('size');
+  const countdown = document.getElementById('countdown');
+  let received = 0, clicks = 0, drags = 0, pressed = [], gesture = null;
+
+  function layout() {
+    const width = size.value === 'fit'
+      ? Math.max(320, Math.floor(Math.min(stage.clientWidth, stage.clientHeight * WIDTH / HEIGHT)))
+      : Number(size.value);
+    scene.style.width = width + 'px';
+    scene.style.setProperty('--u', (width / WIDTH) + 'px');
+  }
+  function show(visible) {
+    scene.classList.toggle('hidden', !visible);
+    toggle.textContent = visible ? 'Hide' : 'Show';
+  }
+  function submit(how) {
+    received += 1;
+    result.textContent = 'received #' + received + ' (' + how + '): "' + answer.value + '"';
+    result.classList.add('got');
+    answer.value = '';
+  }
+  function where(event) {
+    const box = scene.getBoundingClientRect();
+    return { x: (event.clientX - box.left) / box.width, y: (event.clientY - box.top) / box.height };
+  }
+  function mark(point, end) {
+    const ring = document.createElement('div');
+    ring.className = end ? 'mark end' : 'mark';
+    ring.style.left = (point.x * 100) + '%';
+    ring.style.top = (point.y * 100) + '%';
+    scene.appendChild(ring);
+    setTimeout(() => ring.remove(), 1600);
+  }
+  function percent(point) {
+    return (point.x * 100).toFixed(1) + '%, ' + (point.y * 100).toFixed(1) + '%';
+  }
+
+  scene.addEventListener('pointerdown', (event) => {
+    gesture = { start: where(event), last: where(event), moves: 0, on: event.target.id || 'scene' };
+    mark(gesture.start, false);
+  });
+  window.addEventListener('pointermove', (event) => {
+    if (gesture) { gesture.last = where(event); gesture.moves += 1; }
+  });
+  window.addEventListener('pointerup', () => {
+    if (!gesture) return;
+    const done = gesture;
+    gesture = null;
+    const far = Math.hypot((done.last.x - done.start.x) * WIDTH, (done.last.y - done.start.y) * HEIGHT) > 6;
+    if (far) {
+      drags += 1;
+      mark(done.last, true);
+      pointer.textContent = 'drag #' + drags + ' from ' + percent(done.start) + ' to ' + percent(done.last)
+        + ' (' + done.moves + ' moves)';
+    } else {
+      clicks += 1;
+      pointer.textContent = 'click #' + clicks + ' on ' + done.on + ' at ' + percent(done.start);
+    }
+    pointer.classList.add('got');
+  });
+  document.addEventListener('keydown', (event) => {
+    pressed = pressed.concat(event.key === ' ' ? 'Space' : event.key).slice(-8);
+    keys.textContent = 'keys: ' + pressed.join(' ');
+    keys.classList.add('got');
+  });
+
+  document.getElementById('confirm').addEventListener('click', () => submit('confirm click'));
+  answer.addEventListener('keydown', (event) => { if (event.key === 'Enter') submit('enter'); });
+  toggle.addEventListener('click', () => show(scene.classList.contains('hidden')));
+  size.addEventListener('change', layout);
+  window.addEventListener('resize', layout);
+  document.getElementById('later').addEventListener('click', () => {
+    show(false);
+    let left = 8;
+    countdown.textContent = 'in ' + left + ' s';
+    const timer = setInterval(() => {
+      left -= 1;
+      countdown.textContent = left > 0 ? 'in ' + left + ' s' : '';
+      if (left <= 0) { clearInterval(timer); show(true); }
+    }, 1000);
+  });
+
+  // #size=1440 presets the size; #probe=x,y,x,y reports which element sits at each point (for automated checks).
+  const params = new URLSearchParams(location.hash.slice(1));
+  if (params.get('size')) size.value = params.get('size');
+  layout();
+  if (params.get('probe')) {
+    const n = params.get('probe').split(',').map(Number);
+    const at = (x, y) => (document.elementFromPoint(x, y) || {}).id || 'none';
+    document.body.dataset.probe = at(n[0], n[1]) + ',' + at(n[2], n[3]);
+  }
+</script>
+</body>
+</html>

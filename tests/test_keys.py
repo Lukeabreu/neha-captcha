@@ -23,7 +23,14 @@ def test_parse_hotkey():
 
 @pytest.mark.parametrize(
     "text,expected",
-    [("f13", ("f13",)), ("F24", ("f24",)), ("ctrl+alt+g", ("ctrl", "alt", "g")), ("enter", ("enter",))],
+    [
+        ("f13", ("f13",)),
+        ("F24", ("f24",)),
+        ("ctrl+alt+g", ("ctrl", "alt", "g")),
+        ("enter", ("enter",)),
+        ("ScrollLock", ("scrolllock",)),
+        ("pause", ("pause",)),
+    ],
 )
 def test_parse_macro_key_combo(text, expected):
     assert parse_key_combo(text) == expected
@@ -59,3 +66,9 @@ def test_caps_lock_inverts_shift_for_letters_only():
     assert shift_for("A", True, caps_lock=False) is True
     assert shift_for("1", False, caps_lock=True) is False
     assert shift_for("!", True, caps_lock=True) is True
+
+
+def test_every_key_a_phone_may_press_has_a_virtual_key():
+    from neha_captcha.web import LIVE_KEYS
+
+    assert [virtual_key_for(key) for key in LIVE_KEYS] == [0x08, 0x0D, 0x09, 0x1B]

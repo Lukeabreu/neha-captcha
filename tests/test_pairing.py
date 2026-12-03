@@ -57,3 +57,15 @@ def test_a_pairing_error_is_shown_instead_of_a_qr(tk_root):
     assert window.info.cget("text") == "no private LAN address found"
     assert window.info.cget("fg") == theme.WARN and window.expiry.cget("text") == ""
     window.close()
+
+
+def test_the_code_keeps_its_size_on_an_ordinary_display_and_grows_on_a_dense_one(tk_root):
+    make, _ = provider()
+    window = open_pairing(tk_root, make)
+    window.window.winfo_fpixels = lambda distance: 96.0
+    window._reload()
+    assert (window._photo.width(), window._photo.height()) == (120, 120)
+    window.window.winfo_fpixels = lambda distance: 192.0
+    window._reload()
+    assert (window._photo.width(), window._photo.height()) == (240, 240)
+    window.close()

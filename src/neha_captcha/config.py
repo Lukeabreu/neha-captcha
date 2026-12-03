@@ -3,6 +3,7 @@ import os
 import tomllib
 from dataclasses import dataclass, fields, replace
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .keys import parse_hotkey, parse_key_combo
 
@@ -22,8 +23,9 @@ class Config:
     hotkey: str = "ctrl+alt+c"
     macro_hotkey: str = ""
     interactive_view: bool = False
+    stream_fps: int = 12
     push_enabled: bool = False
-    firebase_credentials: str = ""
+    push_server: str = "https://ntfy.sh"
     sound_file: str = ""
     sound_repeat_s: int = 10
     update_check: bool = True
@@ -39,7 +41,7 @@ CHOICES = {
     "submit": ("click", "enter", "none"),
     "typing": ("scancode", "unicode"),
 }
-MINIMUMS = {"interval_ms": 50, "key_delay_ms": 0, "paste_settle_ms": 0, "sound_repeat_s": 0}
+MINIMUMS = {"interval_ms": 50, "key_delay_ms": 0, "paste_settle_ms": 0, "sound_repeat_s": 0, "stream_fps": 0}
 _BOOLEANS = ("interactive_view", "push_enabled", "update_check", "debug")
 
 # The explanation written above each key in config.toml, in file order.
@@ -76,8 +78,9 @@ _DOCS = (
     (
         "macro_hotkey",
         "Standard key or combo that toggles pause in your external macro tool, such as\n"
-        'f13 or "ctrl+alt+g". Empty hides the panel button. Proprietary Corsair G keys\n'
-        "cannot be emitted directly; configure a standard combo in the macro tool instead.",
+        'f13, scrolllock or "ctrl+alt+g". Empty hides the button on the panel and on paired\n'
+        "phones. Proprietary Corsair G keys cannot be emitted directly; configure a standard\n"
+        "combo in the macro tool instead.",
     ),
     (
         "interactive_view",
@@ -87,15 +90,21 @@ _DOCS = (
         "pairing is always available from the Settings window.",
     ),
     (
-        "push_enabled",
-        "Send metadata-only captcha alerts through Firebase Cloud Messaging (APNs on iOS).\n"
-        "Works while the phone app is suspended. Off by default; requires firebase_credentials.\n"
-        "The alert never contains the captcha image or answer. Interactive commands still use LAN.",
+        "stream_fps",
+        "Pictures of the captcha sent to a connected phone each second while one is on\n"
+        "screen, so a click or a key is seen as it lands. At most 30; 0 sends one only\n"
+        "on each check. Only the captcha's own rectangle is read, never the whole screen.",
     ),
     (
-        "firebase_credentials",
-        "Path to a Firebase service-account JSON on this PC. Keep it private and outside the\n"
-        "application folder. It is read by the desktop only, never bundled or sent to phones.",
+        "push_enabled",
+        "Alert paired phones through ntfy when a captcha appears, also while the phone app\n"
+        "is closed. Off by default. Each phone listens on its own private topic in the ntfy\n"
+        "app. The alert never contains the captcha image or answer; answering still uses LAN.",
+    ),
+    (
+        "push_server",
+        "The ntfy server the alerts are published to. The ntfy app on the phone must use the\n"
+        "same one. The public https://ntfy.sh needs no account.",
     ),
     ("sound_file", "Alert sound: a .wav path, or empty for the built-in one."),
     ("sound_repeat_s", "Seconds between repeats of the alert while unanswered. 0 plays it once."),
@@ -189,12 +198,30 @@ def _problem(key: str, value: object) -> str | None:
             parse_hotkey(value)
         except ValueError:
             return "is not a hotkey like ctrl+alt+c"
+    if key == "push_server":
+        try:
+            push_server_url(value)
+        except ValueError:
+            return "is not a web address like https://ntfy.sh"
     if key == "macro_hotkey" and value.strip():
         try:
             parse_key_combo(value)
         except ValueError:
             return "is not a standard key or combo like f13 or ctrl+alt+g"
     return None
+
+
+def push_server_url(value: str) -> str:
+    """The server's address without a trailing slash. ValueError unless it is plain http(s)."""
+    address = value.strip().rstrip("/")
+    try:
+        parts = urlsplit(address)
+        named = bool(parts.hostname)
+    except ValueError:
+        named = False
+    if not named or parts.scheme not in ("http", "https") or parts.query or parts.fragment or parts.username:
+        raise ValueError("not an http(s) server address")
+    return address
 
 
 def _toml(value: object) -> str:

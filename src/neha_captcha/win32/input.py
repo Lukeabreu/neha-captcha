@@ -127,7 +127,8 @@ class Input:
         self._emit(_mouse(MOUSEEVENTF_MOVE | position, ax, ay))
         self._emit(_mouse(MOUSEEVENTF_LEFTUP | position, ax, ay))
 
-    def key_combo(self, *keys: str) -> None:
+    def key_combo(self, *keys: str, hold_s: float = 0.0) -> None:
+        """Presses the keys together. `hold_s` is the least time they stay down."""
         codes = [self._virtual_key(key) for key in keys]
         held: list[INPUT] = []
         try:
@@ -135,6 +136,8 @@ class Input:
                 scan = user32.MapVirtualKeyW(vk, MAPVK_VK_TO_VSC)
                 self._emit(_key(vk, scan, 0))
                 held.append(_key(vk, scan, KEYEVENTF_KEYUP))
+            if hold_s > self._delay:
+                time.sleep(hold_s - self._delay)
         finally:
             self._release(held)
 
