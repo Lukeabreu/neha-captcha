@@ -15,9 +15,7 @@
   <img alt="Single exe" src="https://img.shields.io/badge/ships%20as-one%20.exe-8b7bff">
 </p>
 
-<p align="center">
-  <img src="docs/panel.png" alt="The panel: a live picture of the dialog and a Go to window button" width="392">
-</p>
+
 
 ---
 
