@@ -19,6 +19,7 @@ from neha_captcha.mobile import (
     MobileServer,
     PairedDevices,
     PairingError,
+    _keep_appearance,
     lan_ipv4,
 )
 from neha_captcha.profiles import Placement, Point, Rect
@@ -540,6 +541,34 @@ def test_commands_reach_the_app_and_the_result_comes_back(mobile):
             assert json.loads(await ws.recv()) == {"type": "result", "status": "sent"}
 
     asyncio.run(exercise())
+
+
+def test_a_result_and_the_session_end_right_after_it_both_arrive(mobile):
+    server, commands, _ = mobile
+    server.set_interactive(True)
+
+    async def exercise():
+        ws, _ = await authed(server)
+        async with ws:
+            server.publish_appeared(31, detection())
+            await ws.recv()
+            await ws.send(json.dumps({"type": "answer", "frame_id": 31, "answer": "abc"}))
+            _, reply = await asyncio.to_thread(_wait_for, commands)
+            # One pass of the Tk thread: the answer is relayed, then the dialog is seen to close.
+            reply("sent")
+            server.publish_gone()
+            assert json.loads(await ws.recv()) == {"type": "result", "status": "sent"}
+            assert json.loads(await ws.recv())["event"] == "gone"
+
+    asyncio.run(exercise())
+
+
+def test_the_frame_that_replaces_an_unsent_appearance_still_announces_it():
+    appeared = {"type": "captcha", "event": "appeared", "session_id": 4, "frame_id": 10}
+    updated = {"type": "captcha", "event": "updated", "session_id": 4, "frame_id": 11}
+    assert _keep_appearance(appeared, updated) == {**updated, "event": "appeared"}
+    assert _keep_appearance(updated, {**updated, "frame_id": 12})["event"] == "updated"
+    assert _keep_appearance({**appeared, "session_id": 3}, updated) == updated
 
 
 def _wait_for(items, timeout=2.0):

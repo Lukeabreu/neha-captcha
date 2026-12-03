@@ -66,6 +66,10 @@ class Controller:
         self._alert = AlertTimer(cfg.sound_repeat_s)
         self._frame_ids = itertools.count(1)
         self._frame_id: int | None = None
+        # The oldest frame that shows the dialog where it is now. A remote
+        # command aims at normalized dialog coordinates, so any frame from here
+        # on is still a true picture of where its input lands.
+        self._placed_since: int | None = None
         self._current: Detection | None = None
         # False while the dialog was not seen on the latest tick; nothing is
         # relayed then, since it may already have closed.
@@ -135,11 +139,14 @@ class Controller:
         self._remote_input(command, status)
 
     def _remote_input(self, command: dict, status: Callable[[str], None]) -> None:
+        frame_id = command.get("frame_id")
         if (
             self._current is None
             or not self._seen
-            or command.get("frame_id") != self._frame_id
             or self._frame_id is None
+            or self._placed_since is None
+            or not isinstance(frame_id, int)
+            or not self._placed_since <= frame_id <= self._frame_id
         ):
             status("stale")
             return
@@ -199,6 +206,7 @@ class Controller:
         self._current = detection
         self._seen = True
         self._frame_id = next(self._frame_ids)
+        self._placed_since = self._frame_id
         self._on_session("appeared")
         self._on_frame(self._frame_id, detection)
         self._dismissed = False
@@ -208,9 +216,12 @@ class Controller:
         self._panel.update_image(detection.crop)
 
     def _refresh(self, detection: Detection) -> None:
+        moved = detection.placement != self._current.placement
         self._current = detection
         self._seen = True
         self._frame_id = next(self._frame_ids)
+        if moved or self._placed_since is None:
+            self._placed_since = self._frame_id
         self._on_frame(self._frame_id, detection)
         if self._dismissed:
             return
@@ -221,6 +232,7 @@ class Controller:
     def _forget(self) -> None:
         self._current = None
         self._frame_id = None
+        self._placed_since = None
         self._on_session("gone")
         self._on_frame(None, None)
         self._dismissed = False

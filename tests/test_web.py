@@ -118,12 +118,34 @@ def test_a_disconnect_leaves_the_server_ready_for_another_client(server):
     asyncio.run(exercise())
 
 
-def test_outgoing_queue_replaces_an_unsent_frame_with_the_latest():
+def test_a_result_and_the_frame_that_follows_it_both_arrive(server):
+    instance, _ = server
+
     async def exercise():
-        outgoing = asyncio.Queue(maxsize=1)
-        WebServer._put_latest(outgoing, ({"type": "frame", "frame_id": 1}, b"old"))
-        WebServer._put_latest(outgoing, ({"type": "frame", "frame_id": 2}, b"new"))
-        assert await outgoing.get() == ({"type": "frame", "frame_id": 2}, b"new")
+        async with connect(instance.websocket_url) as websocket:
+            assert json.loads(await websocket.recv()) == {"type": "waiting"}
+            # Queued back to back, as the Tk thread does after relaying a click.
+            instance.result("sent")
+            instance.publish(8, detection())
+            assert json.loads(await websocket.recv()) == {"type": "result", "status": "sent"}
+            assert json.loads(await websocket.recv())["frame_id"] == 8
+
+    asyncio.run(exercise())
+
+
+def test_a_later_viewer_starts_from_the_picture_not_from_an_old_result(server):
+    instance, _ = server
+
+    async def exercise():
+        async with connect(instance.websocket_url) as first:
+            await first.recv()
+            instance.publish(3, detection())
+            await first.recv()
+            await first.recv()
+            instance.result("sent")
+            assert json.loads(await first.recv()) == {"type": "result", "status": "sent"}
+        async with connect(instance.websocket_url) as second:
+            assert json.loads(await second.recv())["frame_id"] == 3
 
     asyncio.run(exercise())
 
@@ -139,6 +161,9 @@ def test_outgoing_queue_replaces_an_unsent_frame_with_the_latest():
         {"type": "click", "frame_id": 1, "x": float("nan"), "y": 0},
         {"type": "drag", "frame_id": 1, "points": [{"x": 0, "y": 0}]},
         {"type": "drag", "frame_id": 1, "points": [{"x": 0, "y": 0}] * (MAX_DRAG_POINTS + 1)},
+        {"type": "drag", "frame_id": 1, "points": [{"x": 0, "y": 0, "t": 0}, {"x": 1, "y": 1, "t": -1}]},
+        {"type": "drag", "frame_id": 1, "points": [{"x": 0, "y": 0, "t": 0}, {"x": 1, "y": 1, "t": True}]},
+        {"type": "drag", "frame_id": 1, "points": [{"x": 0, "y": 0, "t": 0}, {"x": 1, "y": 1, "t": 1e9}]},
         {"type": "answer", "frame_id": 1, "answer": " "},
         {"type": "answer", "frame_id": 1, "answer": "x\n"},
         {"type": "key", "frame_id": 1, "key": "enter"},

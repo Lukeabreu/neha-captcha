@@ -324,9 +324,48 @@ def test_web_frames_get_fresh_ids_and_commands_use_the_latest_detection():
     assert rig.web_statuses == ["sent", "sent"]
 
 
+MOVED = Placement(Rect(5, 5, 10, 10), Point(300, 400), Point(310, 500))
+
+
 def test_web_command_for_an_old_frame_is_rejected_after_the_dialog_moves():
     rig = Rig()
+    rig.c.handle([Appeared(det()), Updated(Detection("daeva", MOVED, det().crop, 0.99, 1.0))])
+    rig.c.web_input({"type": "click", "frame_id": 1, "x": 0.2, "y": 0.3})
+    assert rig.web_commands == [] and rig.web_statuses == ["stale"]
+
+
+def test_web_command_for_an_earlier_frame_is_relayed_while_the_dialog_stays_put():
+    # A new frame goes out on every check, so a tap usually names one that is a check or two old.
+    rig = Rig()
+    rig.c.handle([Appeared(det()), Updated(det()), Updated(det())])
+    rig.c.web_input({"type": "click", "frame_id": 1, "x": 0.2, "y": 0.3})
+    assert [command[1] for command in rig.web_commands] == [PL]
+    assert rig.web_statuses == ["sent"]
+
+
+def test_web_command_from_before_a_move_stays_rejected_after_later_frames():
+    rig = Rig()
+    moved = Detection("daeva", MOVED, det().crop, 0.99, 1.0)
+    rig.c.handle([Appeared(det()), Updated(moved), Updated(moved)])
+    rig.c.web_input({"type": "click", "frame_id": 1, "x": 0.2, "y": 0.3})
+    rig.c.web_input({"type": "click", "frame_id": 2, "x": 0.2, "y": 0.3})
+    assert [command[1] for command in rig.web_commands] == [MOVED]
+    assert rig.web_statuses == ["stale", "sent"]
+
+
+@pytest.mark.parametrize("frame_id", [4, 0, -1, None, "1", 1.0])
+def test_web_command_for_a_frame_that_was_never_sent_is_rejected(frame_id):
+    rig = Rig()
     rig.c.handle([Appeared(det()), Updated(det())])
+    rig.c.web_input({"type": "click", "frame_id": frame_id, "x": 0.2, "y": 0.3})
+    assert rig.web_commands == [] and rig.web_statuses == ["stale"]
+
+
+def test_web_command_from_an_earlier_session_is_rejected():
+    rig = Rig()
+    rig.c.handle([Appeared(det())])
+    rig.c.handle([Gone("daeva")])
+    rig.c.handle([Appeared(det())])
     rig.c.web_input({"type": "click", "frame_id": 1, "x": 0.2, "y": 0.3})
     assert rig.web_commands == [] and rig.web_statuses == ["stale"]
 

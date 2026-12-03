@@ -14,11 +14,13 @@ from websockets.datastructures import Headers
 from websockets.http11 import Request, Response
 from websockets.exceptions import ConnectionClosed
 
+from .outbox import Outbox
 from .watcher import Detection
 
 MAX_COMMAND_BYTES = 16_384
 MAX_ANSWER = 128
 MAX_DRAG_POINTS = 64
+MAX_DRAG_MS = 60_000
 
 
 def parse_command(raw: str | bytes) -> dict:
@@ -50,7 +52,7 @@ def parse_command(raw: str | bytes) -> dict:
         return {
             "type": kind,
             "frame_id": value["frame_id"],
-            "points": [_point(point) for point in points],
+            "points": [_point(point, timed=True) for point in points],
         }
     raise ValueError("unknown command")
 
@@ -59,7 +61,7 @@ def _frame_id(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
-def _point(value: object) -> dict[str, float]:
+def _point(value: object, timed: bool = False) -> dict[str, float]:
     if not isinstance(value, dict):
         raise ValueError("a point must be an object")
     point = {}
@@ -73,13 +75,24 @@ def _point(value: object) -> dict[str, float]:
         ):
             raise ValueError("coordinates must be between 0 and 1")
         point[name] = float(coordinate)
+    if timed and "t" in value:
+        moment = value["t"]
+        if (
+            isinstance(moment, bool)
+            or not isinstance(moment, (int, float))
+            or not math.isfinite(moment)
+            or not 0 <= moment <= MAX_DRAG_MS
+        ):
+            raise ValueError("a point time must be milliseconds since the gesture began")
+        point["t"] = float(moment)
     return point
 
 
 class _Client:
     def __init__(self, connection: ServerConnection) -> None:
         self.connection = connection
-        self.outgoing: asyncio.Queue = asyncio.Queue(maxsize=1)
+        self.outgoing = Outbox()
+        self.closing: asyncio.Task | None = None
 
 
 class WebServer:
@@ -166,17 +179,21 @@ class WebServer:
             loop.call_soon_threadsafe(self._deliver, message)
 
     def _deliver(self, message: tuple[dict, bytes | None]) -> None:
-        self._latest = message
+        # A result is news for whoever is connected, not the state a later viewer starts from.
+        if message[0]["type"] != "result":
+            self._latest = message
         for client in list(self._clients):
-            self._put_latest(client.outgoing, message)
+            self._queue(client, message)
 
-    @staticmethod
-    def _put_latest(outgoing: asyncio.Queue, message: tuple[dict, bytes | None]) -> None:
-        try:
-            outgoing.get_nowait()
-        except asyncio.QueueEmpty:
-            pass
-        outgoing.put_nowait(message)
+    def _queue(self, client: _Client, message: tuple[dict, bytes | None]) -> None:
+        if message[0]["type"] == "frame":
+            kept = client.outgoing.put_frame(message)
+        else:
+            kept = client.outgoing.put(message)
+        if not kept and client.closing is None:
+            self._log.warning("an interactive view stopped reading; its connection is closed")
+            self._clients.discard(client)
+            client.closing = asyncio.ensure_future(client.connection.close(1013, "too far behind"))
 
     def _run(self) -> None:
         try:
@@ -240,14 +257,14 @@ class WebServer:
     async def _handle(self, connection: ServerConnection) -> None:
         client = _Client(connection)
         self._clients.add(client)
-        self._put_latest(client.outgoing, self._latest)
+        self._queue(client, self._latest)
         sender = asyncio.create_task(self._send(client))
         try:
             async for raw in connection:
                 try:
                     command = parse_command(raw)
                 except (UnicodeDecodeError, ValueError, TypeError, json.JSONDecodeError):
-                    self._put_latest(client.outgoing, ({"type": "result", "status": "invalid"}, None))
+                    self._queue(client, ({"type": "result", "status": "invalid"}, None))
                     continue
                 self._on_command(command)
         except ConnectionClosed:

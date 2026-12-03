@@ -198,19 +198,39 @@
     };
   }
 
+  // The desktop replays a drag at the pace it was made, from each point's time since the press.
+  function timed(event, started) {
+    return { ...point(event), t: Math.max(0, Math.round(event.timeStamp - started)) };
+  }
+
+  // Every `stride`-th move is kept. At the limit every other point is dropped and the stride
+  // doubles, so a long drag keeps its whole path evenly spaced; one slot is left for the release.
+  function addMove(gesture, next) {
+    gesture.moves += 1;
+    if (gesture.moves % gesture.stride !== 0) return;
+    gesture.points.push(next);
+    if (gesture.points.length >= 64) {
+      gesture.points = gesture.points.filter((_, index) => index % 2 === 0);
+      gesture.stride *= 2;
+    }
+  }
+
   canvas.addEventListener('pointerdown', event => {
     if (!currentFrame || event.button !== 0 || gesture) return;
     event.preventDefault();
     canvas.setPointerCapture(event.pointerId);
-    gesture = { id: event.pointerId, start: point(event), points: [point(event)], dragged: false };
+    gesture = {
+      id: event.pointerId, started: event.timeStamp, points: [timed(event, event.timeStamp)],
+      moves: 0, stride: 1, dragged: false
+    };
   });
 
   canvas.addEventListener('pointermove', event => {
     if (!gesture || gesture.id !== event.pointerId) return;
-    const next = point(event);
+    const next = timed(event, gesture.started);
     const start = gesture.points[0];
     if (Math.hypot(next.x - start.x, next.y - start.y) * canvas.width > 5) gesture.dragged = true;
-    if (gesture.points.length < 64) gesture.points.push(next);
+    addMove(gesture, next);
   });
 
   canvas.addEventListener('pointerup', event => {
@@ -218,11 +238,9 @@
     const finished = gesture;
     gesture = null;
     if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
-    const last = point(event);
+    const last = timed(event, finished.started);
     if (finished.dragged) {
-      if (finished.points.length >= 64) finished.points[finished.points.length - 1] = last;
-      else finished.points.push(last);
-      sendCommand({ type: 'drag', points: finished.points });
+      sendCommand({ type: 'drag', points: [...finished.points, last] });
     } else {
       sendCommand({ type: 'click', x: last.x, y: last.y });
     }

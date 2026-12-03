@@ -3,7 +3,16 @@ from fakes import FakeClipboard, FakeInput, FakeWindows
 
 from neha_captcha.config import Config
 from neha_captcha.profiles import Placement, Point, Rect
-from neha_captcha.relay import RelayResult, focus_target, relay_answer, relay_interaction
+from neha_captcha.relay import (
+    DRAG_STEP_S,
+    MAX_DRAG_S,
+    MAX_DRAG_STEP_S,
+    PRESS_HOLD_S,
+    RelayResult,
+    focus_target,
+    relay_answer,
+    relay_interaction,
+)
 
 PL = Placement(Rect(0, 0, 10, 10), Point(100, 153), Point(125, 248))
 
@@ -216,10 +225,17 @@ def test_web_click_maps_normalised_coordinates_to_the_dialog():
         ("window_at", 200, 300),
         ("set_foreground", 77),
         ("window_at", 200, 300),
-        ("click", 200, 300),
+        ("mouse_down", 200, 300),
+        ("mouse_up", 200, 300),
         ("set_cursor_pos", 5, 6),
         ("set_foreground", 11),
     ]
+
+
+def test_web_click_holds_the_button_before_releasing_it():
+    rig = Rig()
+    rig.interact({"type": "click", "x": 0.5, "y": 1}, INTERACTIVE_PLACEMENT)
+    assert rig.sleeps[-1] == PRESS_HOLD_S
 
 
 def test_web_drag_is_one_atomic_down_move_up_gesture():
@@ -235,10 +251,57 @@ def test_web_drag_is_one_atomic_down_move_up_gesture():
         ("window_at", 100, 200),
         ("mouse_down", 100, 200),
         ("mouse_move", 200, 250),
+        ("mouse_move", 300, 300),
         ("mouse_up", 300, 300),
         ("set_cursor_pos", 5, 6),
         ("set_foreground", 11),
     ]
+
+
+def drag(times):
+    points = [{"x": index / (len(times) - 1), "y": 0.5} for index in range(len(times))]
+    for point, moment in zip(points, times, strict=True):
+        if moment is not None:
+            point["t"] = moment
+    return {"type": "drag", "points": points}
+
+
+def gesture_sleeps(rig):
+    """The waits between the press and the release; the one before them is the focus settle."""
+    return rig.sleeps[1:]
+
+
+def test_web_drag_without_times_is_evenly_paced_and_held_before_release():
+    rig = Rig()
+    rig.interact(drag([None, None, None, None]), INTERACTIVE_PLACEMENT)
+    assert gesture_sleeps(rig) == [PRESS_HOLD_S, DRAG_STEP_S, DRAG_STEP_S, PRESS_HOLD_S]
+
+
+def test_web_drag_follows_the_timing_of_the_original_gesture():
+    rig = Rig()
+    rig.interact(drag([0, 100, 150, 400]), INTERACTIVE_PLACEMENT)
+    assert gesture_sleeps(rig) == pytest.approx([PRESS_HOLD_S, 0.1, 0.05, MAX_DRAG_STEP_S])
+
+
+def test_web_drag_longer_than_the_limit_is_compressed_to_it():
+    rig = Rig()
+    rig.interact(drag([index * 200 for index in range(41)]), INTERACTIVE_PLACEMENT)
+    moves = gesture_sleeps(rig)[1:]
+    assert sum(moves) == pytest.approx(MAX_DRAG_S)
+    assert max(moves) == pytest.approx(MAX_DRAG_S / 40)
+
+
+@pytest.mark.parametrize("times", [[0, 50, 20], [0, None, 30], [0, "5", 30], [0, float("inf"), 30], [-1, 5, 30]])
+def test_web_drag_with_unusable_times_falls_back_to_even_pacing(times):
+    rig = Rig()
+    command = drag([0, 0, 0])
+    for point, moment in zip(command["points"], times, strict=True):
+        if moment is None:
+            del point["t"]
+        else:
+            point["t"] = moment
+    rig.interact(command, INTERACTIVE_PLACEMENT)
+    assert gesture_sleeps(rig) == [PRESS_HOLD_S, DRAG_STEP_S, PRESS_HOLD_S]
 
 
 def test_web_drag_releases_the_mouse_and_restores_the_desktop_after_an_error():

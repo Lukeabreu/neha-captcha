@@ -35,6 +35,14 @@ class ClipboardBackend(Protocol):
     def set_text(self, text: str) -> None: ...
 
 
+# A press and its release, or a jump across the dialog, that land in the same
+# rendered frame are read by games as no click or no drag at all.
+PRESS_HOLD_S = 0.04
+DRAG_STEP_S = 0.012
+MAX_DRAG_STEP_S = 0.25
+MAX_DRAG_S = 3.0
+
+
 class RelayResult(enum.Enum):
     SENT = "sent"
     NEEDS_ADMIN = "needs_admin"
@@ -121,18 +129,42 @@ def relay_interaction(
         return prepared
     target, back_to, cursor = prepared
     try:
-        if kind == "click":
-            inp.click(*points[0])
-        else:
-            try:
-                inp.mouse_down(*points[0])
-                for point in points[1:-1]:
+        try:
+            inp.mouse_down(*points[0])
+            sleep(PRESS_HOLD_S)
+            if kind == "drag":
+                for point, pause in zip(points[1:], _drag_pauses(raw_points), strict=True):
                     inp.mouse_move(*point)
-            finally:
-                inp.mouse_up(*points[-1])
+                    sleep(pause)
+        finally:
+            inp.mouse_up(*points[-1])
     finally:
         _restore_input(inp, win, cursor, back_to, target)
     return RelayResult.SENT
+
+
+def _drag_pauses(raw_points: list) -> list[float]:
+    """Seconds to wait after each move, following the gesture's own timing when it was sent.
+
+    Each point may carry `t`, milliseconds since the gesture began. Without usable
+    times the moves are evenly paced. A long gesture is compressed to MAX_DRAG_S,
+    since the Tk thread relays it and nothing else runs meanwhile.
+    """
+    times = [point.get("t") for point in raw_points]
+    timed = all(
+        isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
+        for value in times
+    ) and all(later >= earlier for earlier, later in zip(times, times[1:]))
+    if timed:
+        pauses = [min((later - earlier) / 1000, MAX_DRAG_STEP_S) for earlier, later in zip(times, times[1:])]
+    else:
+        pauses = [DRAG_STEP_S] * (len(raw_points) - 1)
+    total = sum(pauses)
+    if total > MAX_DRAG_S:
+        pauses = [pause * MAX_DRAG_S / total for pause in pauses]
+    # The last pause is the hold before release, so the final position registers.
+    pauses[-1] = max(pauses[-1], PRESS_HOLD_S)
+    return pauses
 
 
 def _dialog_point(point: object, dialog) -> tuple[int, int]:

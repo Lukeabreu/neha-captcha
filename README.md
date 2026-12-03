@@ -155,10 +155,16 @@ The optional page can click or drag on the original dialog and send an answer th
 These commands use synthetic input, which the game may reject; the desktop panel does not use them.
 
 Frames are JPEG images and commands are JSON messages over a WebSocket. Coordinates are relative
-to the pictured dialog and carry a frame ID: if a newer screen check finds that the dialog moved
-or changed, an interaction based on the old picture is refused. A missed check also blocks input
-until the dialog is found again. Clicks and drags retain the foreground-window, covered-window and
-elevation checks, and restore the pointer and previous focus afterwards.
+to the pictured dialog and carry a frame ID. A new frame goes out on every screen check, so an
+interaction usually names one that is a check or two old; it is relayed as long as the dialog is
+still where that frame showed it, and refused if the dialog has moved since or the frame belongs
+to an earlier appearance. A missed check also blocks input until the dialog is found again. Clicks
+and drags retain the foreground-window, covered-window and elevation checks, and restore the
+pointer and previous focus afterwards.
+
+A click holds the button briefly before releasing it, and a drag is replayed at the pace it was
+made (each point may carry `t`, milliseconds since the press; a drag longer than three seconds is
+compressed to three). Without that pacing a game reads the whole gesture as a single instant.
 
 The local server listens only on `127.0.0.1`, on a random available port. It is not exposed to the
 LAN or internet. In `relay = "focus"` mode the page is read-only. If it cannot start, the desktop

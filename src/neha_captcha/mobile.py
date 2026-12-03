@@ -30,6 +30,7 @@ from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
+from .outbox import Outbox
 from .watcher import Detection
 from .web import MAX_COMMAND_BYTES, parse_command
 
@@ -209,7 +210,8 @@ class _Client:
     def __init__(self, connection: ServerConnection, device_id: str) -> None:
         self.connection = connection
         self.device_id = device_id
-        self.outgoing: asyncio.Queue = asyncio.Queue(maxsize=4)
+        self.outgoing = Outbox()
+        self.closing: asyncio.Task | None = None
 
 
 class MobileServer:
@@ -381,13 +383,24 @@ class MobileServer:
 
     def _deliver(self, message: dict) -> None:
         for client in list(self._clients):
-            _put_latest(client.outgoing, message)
+            self._queue(client, message)
+
+    def _queue(self, client: _Client, message: dict) -> None:
+        if message.get("type") == "captcha" and message.get("event") != "gone":
+            kept = client.outgoing.put_frame(message, _keep_appearance)
+        else:
+            kept = client.outgoing.put(message)
+        if not kept and client.closing is None:
+            # It reconnects and is sent the current state, which is all it missed.
+            self._log.warning("a mobile client stopped reading; its connection is closed")
+            self._clients.discard(client)
+            client.closing = asyncio.ensure_future(client.connection.close(1013, "too far behind"))
 
     def _reply(self, client: _Client, status: str) -> None:
         """Hands a command result back to the asyncio thread; called from the Tk thread."""
         loop = self._loop
         if loop is not None and loop.is_running():
-            loop.call_soon_threadsafe(_put_latest, client.outgoing, {"type": "result", "status": status})
+            loop.call_soon_threadsafe(self._queue, client, {"type": "result", "status": status})
 
     # -- asyncio thread --
 
@@ -555,20 +568,20 @@ class MobileServer:
                     )
                 else:
                     self._store.clear_push_token(client.device_id)
-                _put_latest(client.outgoing, {"type": "result", "status": "sent"})
+                self._queue(client, {"type": "result", "status": "sent"})
                 return
             command = parse_command(raw)
         except (UnicodeDecodeError, ValueError, TypeError, json.JSONDecodeError):
-            _put_latest(client.outgoing, {"type": "result", "status": "invalid"})
+            self._queue(client, {"type": "result", "status": "invalid"})
             return
         if not self._interactive:
-            _put_latest(client.outgoing, {"type": "result", "status": "stream_off"})
+            self._queue(client, {"type": "result", "status": "stream_off"})
             return
         try:
             self._on_command(command, lambda status: self._reply(client, status))
         except Exception:
             self._log.exception("could not enqueue a mobile command")
-            _put_latest(client.outgoing, {"type": "result", "status": "error"})
+            self._queue(client, {"type": "result", "status": "error"})
 
     async def _send(self, client: _Client) -> None:
         while True:
@@ -576,13 +589,8 @@ class MobileServer:
             await client.connection.send(json.dumps(message, separators=(",", ":")))
 
 
-def _put_latest(outgoing: asyncio.Queue, message: dict) -> None:
-    """Latest-wins delivery: a frame that could not be sent yet is replaced by a newer one."""
-    try:
-        outgoing.put_nowait(message)
-    except asyncio.QueueFull:
-        try:
-            outgoing.get_nowait()
-        except asyncio.QueueEmpty:
-            pass
-        outgoing.put_nowait(message)
+def _keep_appearance(unsent: dict, latest: dict) -> dict:
+    """A phone alerts only on "appeared", so the frame that replaces an unsent one carries it on."""
+    if unsent.get("event") == "appeared" and unsent.get("session_id") == latest.get("session_id"):
+        return {**latest, "event": "appeared"}
+    return latest
