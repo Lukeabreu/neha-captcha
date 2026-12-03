@@ -268,7 +268,13 @@ another window first. With `capture = "screen"` the page has to stay visible (a 
 or side by side); to test with the browser covered, set `capture = "window"` and
 `window_title = "neha-captcha test dialog"`.
 
-`scripts/make_test_page.py` regenerates the page from the profile.
+[`tools/test-game.html`](tools/test-game.html) is the same test over a screenshot of the game:
+the dialog sits in the middle of the scene at the size of the browser window, with a real field
+and a real Confirm button over the painted ones. Its bottom bar also names every click (and
+where it landed), every drag and the last keys pressed, which shows what a phone's taps and
+live typing did. Its window title is `neha-captcha test: dialog over the game`.
+
+`scripts/make_test_page.py` regenerates both pages.
 
 ## Relay modes
 
