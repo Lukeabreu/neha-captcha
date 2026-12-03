@@ -53,7 +53,8 @@ panel never types or clicks in another program.
 You always solve the captcha yourself. The app never reads, recognises or guesses the text: there
 is no OCR, no model and no solving service in it. It notifies and relays, nothing else.
 
-One Python program, shipped as a single `neha-captcha-<version>.exe`. Windows only.
+Shipped as a single `neha-captcha-<version>.exe`, with the separate VIIPER server embedded and
+started only for virtual HID input. Windows only.
 
 ## Features
 
@@ -112,6 +113,12 @@ Many games run as administrator, and Windows drops answers, clicks and keys sent
 from an ordinary one. Run from source, it has only the rights it was started with, and the panel
 or the phone says so when that is not enough.
 
+Optional browser/phone interaction prefers a virtual USB keyboard and mouse. To enable that backend,
+install [usbip-win2](https://github.com/vadimgrn/usbip-win2) once and make sure `usbip.exe` is on
+`PATH`. The release bundles [VIIPER 0.9.0](https://github.com/Alia5/VIIPER/releases/tag/v0.9.0),
+which the app starts on loopback only. Without the driver/tool, the app logs the reason and keeps
+using its existing `SendInput` backend.
+
 ## The panel
 
 | Element | What it does |
@@ -141,11 +148,12 @@ only after a successful send. It cannot read the macro tool's actual state, so c
 macro stopped before typing; pressing the real key yourself leaves the label one step behind. A
 failed send leaves the label unchanged and shows an error.
 
-The key is a simulated one. A tool that listens for Windows keys (AutoHotkey and similar) sees it.
-Macros that run from a hardware key of the device itself, as iCUE and G HUB assignments do, are
-started and stopped by that physical key and may not react to a simulated press: try the button
-with your tool before relying on it. A script that polls a lock key, such as a G HUB Lua script
-checking Scroll Lock, can be paused with `scrolllock`.
+The key is sent through the virtual HID keyboard when VIIPER is available, or simulated through
+Windows otherwise. A tool that listens for Windows keys (AutoHotkey and similar) sees it. Macros
+that run from a hardware key of the device itself, as iCUE and G HUB assignments do, are started
+and stopped by that physical key and may not react to either path: try the button with your tool
+before relying on it. A script that polls a lock key, such as a G HUB Lua script checking Scroll
+Lock, can be paused with `scrolllock`.
 
 Proprietary Corsair **G** keys, including G2, are not standard Windows keys and cannot be emitted
 directly by this feature. Configure the macro tool to toggle on a standard key or combo instead.
@@ -162,7 +170,8 @@ Do not open `web/index.html` directly: it is the client, not the server, and onl
 the `http://127.0.0.1:...` address provided by the running app.
 
 The optional page can click or drag on the original dialog and send an answer through the relay.
-These commands use synthetic input, which the game may reject; the desktop panel does not use them.
+With usbip-win2 installed, keys, mouse buttons and relative drag motion go through VIIPER's virtual
+USB devices; otherwise they use synthetic Windows input. The desktop panel does not use either.
 
 Frames are JPEG images and commands are JSON messages over a WebSocket. Coordinates are relative
 to the pictured dialog and carry a frame ID. A new frame goes out on every screen check, so an
@@ -258,7 +267,8 @@ the alert and the panel. To try the complete desktop flow, use the test page:
    `received #1 (confirm click): "..."`.
 
 To test the optional WebSocket relay, enable **Allow answers** in Settings and choose **Open
-interactive view** in the tray. The game or another target may reject its injected input.
+interactive view** in the tray. The game or another target may reject either virtual or injected
+input.
 
 On the page, **Size** redraws the dialog at another scale, **Hide** makes the panel go away
 after about a second and a half, and **Hide now, show in 8 s** gives you time to switch to
@@ -285,9 +295,11 @@ The desktop panel always uses **Go to window** and never sends an answer.
 | `type` | A click, Ctrl+A, the answer key by key, then the submit action | Paste is not accepted |
 | `focus` | Nothing. The window is brought to the front and you type there | Synthetic input is unwanted or ignored |
 
-`paste` and `type` both use synthetic input (`SendInput`), which Windows marks as injected. A
-program that rejects or polices injected input treats the two the same way. `focus` makes the
-optional web view read-only.
+With VIIPER available, ordinary ASCII keys, shortcuts, mouse buttons and relative mouse motion are
+HID reports from virtual USB devices. Absolute pointer positioning uses `SetCursorPos`; Unicode
+characters outside the HID keyboard map still use `SendInput`. Without VIIPER, `paste` and `type`
+use `SendInput` as before. The log names the selected backend. `focus` makes the optional web view
+read-only.
 
 After the answer is entered, `submit` decides what happens: `click` (the dialog's confirm
 button), `enter`, or `none`.
@@ -452,9 +464,9 @@ window; use borderless or windowed mode.
 - Windows 10/11, 64-bit only.
 - Exclusive-fullscreen programs cannot show the panel on top and cannot be captured in `window`
   mode.
-- A program protected against synthetic input may ignore or act on the optional web `paste`,
-  `type`, click and drag relays and on a phone's live typing. The desktop panel sends no synthetic
-  input.
+- A program may reject virtual USB devices or synthetic input. It may ignore or act on the optional
+  web `paste`, `type`, click and drag relays and on a phone's live typing. The desktop panel sends
+  no input itself.
 - `window` capture assumes the target is DPI aware.
 - The exe is not code signed.
 
@@ -492,6 +504,7 @@ src/neha_captcha/
   theme.py        colours and type
   update.py       release check
   keys.py         scan codes, hotkey parsing
+  viiper.py       virtual USB HID input and the local VIIPER server
   win32/          SendInput, windows, clipboard, hotkey, sound (ctypes only)
 profiles/daeva/   the built-in profile
 web/index.html    browser client for the interactive view

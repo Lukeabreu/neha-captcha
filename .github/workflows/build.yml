@@ -47,6 +47,17 @@ jobs:
             settings-preview.png
           if-no-files-found: error
 
+      - name: Download the VIIPER server
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force vendor | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/Alia5/VIIPER/releases/download/v0.9.0/viiper-windows-amd64.exe" -OutFile "vendor/viiper.exe"
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/Alia5/VIIPER/v0.9.0/LICENSE.txt" -OutFile "vendor/VIIPER-LICENSE.txt"
+          $hash = (Get-FileHash vendor/viiper.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne "142c144f6abee8b8a5f6a1abbc7018683444de71d2e45102cde6aaab9b2223e6") {
+            throw "VIIPER checksum mismatch: $hash"
+          }
+
       - name: Build exe
         run: >
           pyinstaller --noconfirm --onefile --windowed --name neha-captcha
@@ -56,6 +67,8 @@ jobs:
           --add-data "profiles;profiles"
           --add-data "assets;assets"
           --add-data "web;web"
+          --add-data "vendor/VIIPER-LICENSE.txt;licenses"
+          --add-binary "vendor/viiper.exe;."
           --hidden-import pystray._win32
           run.py
 

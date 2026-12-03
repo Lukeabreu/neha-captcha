@@ -273,7 +273,7 @@ def test_version_is_the_same_everywhere():
     import neha_captcha
 
     project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
-    assert project["version"] == neha_captcha.__version__ == "0.5.2"
+    assert project["version"] == neha_captcha.__version__ == "0.5.3"
 
 
 def test_check_update_now_logs_a_newer_release(tmp_path):

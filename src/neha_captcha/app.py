@@ -448,6 +448,7 @@ class App:
         from .panel import Panel
         from .win32.hotkey import HotkeyThread
         from .win32.input import Input
+        from .viiper import ViiperClient, ViiperInput
 
         was_paused = self.controller.paused if self.controller is not None else False
         if self._hotkey is not None:
@@ -491,8 +492,23 @@ class App:
             else:
                 self.log.warning("sound_file %s not found, using the built-in sound", custom_sound)
 
+        previous_inputs = self._inputs
         inputs = Input(cfg.key_delay_ms)
+        try:
+            viiper = ViiperClient(self.resources / "viiper.exe", self.base, self.log)
+            viiper.start()
+            inputs = ViiperInput(viiper, inputs, cfg.key_delay_ms)
+            self.log.info("input backend: VIIPER virtual USB HID")
+        except (OSError, ValueError, KeyError) as error:
+            self.log.warning("VIIPER unavailable: %s; using SendInput", error)
         self._inputs = inputs
+        if previous_inputs is not None:
+            close = getattr(previous_inputs, "close", None)
+            if close is not None:
+                try:
+                    close()
+                except OSError:
+                    self.log.exception("could not close the previous input backend")
         self.panel = Panel(
             self.root,
             on_dismiss=lambda: self.controller.dismiss(),
@@ -624,6 +640,14 @@ class App:
         self.web.stop()
         self.mobile.stop()
         self.push.close()
+        if self._inputs is not None:
+            close = getattr(self._inputs, "close", None)
+            if close is not None:
+                try:
+                    close()
+                except OSError:
+                    self.log.exception("could not close the input backend")
+            self._inputs = None
         try:
             self.root.destroy()
         except Exception:
