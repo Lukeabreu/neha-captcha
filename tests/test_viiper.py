@@ -292,6 +292,7 @@ def test_missing_server_starts_the_bundled_loopback_server(tmp_path, monkeypatch
     assert command[:2] == [str(executable), "server"]
     assert "--api.addr=127.0.0.1:3242" in command and "--usb.addr=127.0.0.1:3241" in command
     assert "--no-tray" in command
+    assert not any("require-localhost-auth" in argument for argument in command)
     assert commands[0][1]["env"]["PATH"].startswith(str(usbip.parent) + os.pathsep)
     assert commands[0][1]["cwd"] == tmp_path / "viiper"
     assert commands[0][1]["cwd"].is_dir()

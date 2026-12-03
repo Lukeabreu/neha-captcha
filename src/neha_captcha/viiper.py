@@ -136,7 +136,6 @@ class ViiperClient:
             str(self.executable), "server",
             f"--api.addr={self.host}:{self.api_port}",
             f"--usb.addr={self.host}:{self.usb_port}",
-            "--api.require-localhost-auth=false",
             "--no-tray",
             f"--log.file={self.workdir / 'viiper.log'}",
         ]
