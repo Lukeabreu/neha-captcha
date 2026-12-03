@@ -14,7 +14,7 @@ from websockets.exceptions import InvalidStatus
 
 from neha_captcha.profiles import Placement, Point, Rect
 from neha_captcha.watcher import Detection
-from neha_captcha.web import MAX_DRAG_POINTS, WebServer, parse_command
+from neha_captcha.web import LIVE_KEYS, MAX_DRAG_POINTS, MAX_LIVE_TEXT, WebServer, parse_command
 
 
 @pytest.fixture
@@ -166,7 +166,16 @@ def test_a_later_viewer_starts_from_the_picture_not_from_an_old_result(server):
         {"type": "drag", "frame_id": 1, "points": [{"x": 0, "y": 0, "t": 0}, {"x": 1, "y": 1, "t": 1e9}]},
         {"type": "answer", "frame_id": 1, "answer": " "},
         {"type": "answer", "frame_id": 1, "answer": "x\n"},
-        {"type": "key", "frame_id": 1, "key": "enter"},
+        {"type": "key", "frame_id": 1, "key": "f4"},
+        {"type": "key", "frame_id": 1, "key": "alt+f4"},
+        {"type": "key", "frame_id": 1, "key": ["enter"]},
+        {"type": "key", "key": "enter"},
+        {"type": "text", "frame_id": 1, "text": ""},
+        {"type": "text", "frame_id": 1, "text": "a\tb"},
+        {"type": "text", "frame_id": 1, "text": "line\n"},
+        {"type": "text", "frame_id": 1, "text": "x" * (MAX_LIVE_TEXT + 1)},
+        {"type": "text", "frame_id": 1, "text": 5},
+        {"type": "focus_input"},
     ],
 )
 def test_command_validation_rejects_malformed_or_unsupported_input(command):
@@ -182,3 +191,14 @@ def test_answer_is_trimmed_and_commands_are_normalised():
         "type": "drag", "frame_id": 4,
         "points": [{"x": 0.0, "y": 1.0}, {"x": 1.0, "y": 0.0}],
     }
+
+
+def test_live_typing_commands_keep_the_text_exactly_as_typed():
+    assert parse_command('{"type":"text","frame_id":3,"text":" a B\u00e7 "}') == {
+        "type": "text", "frame_id": 3, "text": " a B\u00e7 "
+    }
+    for key in LIVE_KEYS:
+        assert parse_command(json.dumps({"type": "key", "frame_id": 3, "key": key, "extra": 1})) == {
+            "type": "key", "frame_id": 3, "key": key
+        }
+    assert parse_command('{"type":"focus_input","frame_id":9,"x":0.5}') == {"type": "focus_input", "frame_id": 9}

@@ -111,11 +111,19 @@ def relay_interaction(
     sleep: Callable[[float], None] = time.sleep,
     restore_to: int | None = None,
     target: int | None = None,
+    stay: bool = False,
 ) -> RelayResult:
-    """Relays one complete click or drag to the latest dialog placement."""
+    """Relays one complete click or drag to the latest dialog placement.
+
+    `stay` leaves the pointer and the focus where the gesture put them, for
+    someone driving the dialog from another device: giving the focus back to
+    the window they left would take it away from the field they just clicked.
+    """
     kind = command.get("type")
     if kind == "click":
         points = [_dialog_point(command, placement.dialog)]
+    elif kind == "focus_input":
+        points = [(placement.input.x, placement.input.y)]
     elif kind == "drag":
         raw_points = command.get("points")
         if not isinstance(raw_points, list) or not 2 <= len(raw_points) <= 64:
@@ -139,7 +147,41 @@ def relay_interaction(
         finally:
             inp.mouse_up(*points[-1])
     finally:
-        _restore_input(inp, win, cursor, back_to, target)
+        if not stay:
+            _restore_input(inp, win, cursor, back_to, target)
+    return RelayResult.SENT
+
+
+def relay_keys(
+    command: dict,
+    placement: Placement,
+    cfg: Config,
+    inp: InputBackend,
+    win: WindowBackend,
+    sleep: Callable[[float], None] = time.sleep,
+    target: int | None = None,
+) -> RelayResult:
+    """Types live text or presses one key in the dialog's window, which keeps the focus.
+
+    Nothing is clicked first: the keys go wherever that window's caret is.
+    """
+    point = placement.input
+    target = target or win.window_at(point.x, point.y)
+    if not target:
+        return RelayResult.NO_WINDOW
+    if win.is_elevated(target) and not win.self_elevated():
+        return RelayResult.NEEDS_ADMIN
+    if win.foreground() != target:
+        win.set_foreground(target)
+        sleep(cfg.key_delay_ms / 1000)
+    if win.foreground() != target:
+        return RelayResult.NOT_FOCUSED
+    if command.get("type") == "text":
+        _type(command["text"], cfg.typing, inp)
+    elif command.get("type") == "key":
+        inp.key_combo(command["key"])
+    else:
+        raise ValueError("unknown key command")
     return RelayResult.SENT
 
 

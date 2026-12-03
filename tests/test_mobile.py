@@ -920,3 +920,46 @@ def test_a_phone_asks_for_a_test_alert_on_its_own_topic(tmp_path, monkeypatch):
         asyncio.run(exercise())
     finally:
         server.stop()
+
+
+# -- the PC's pointer, which a screen capture leaves out of the picture --
+
+
+def pointer_server(tmp_path, pointer, interactive=True):
+    server = MobileServer(
+        PairedDevices(tmp_path / "paired_devices.json"), lambda command, reply: None,
+        port=0, clock=lambda: NOW[0], pointer=pointer,
+    )
+    server.set_interactive(interactive)
+    return server
+
+
+def test_a_frame_says_where_the_pointer_is_over_the_dialog(tmp_path):
+    # detection() places the dialog at (100, 200), 30 wide and 20 high.
+    where = [(100, 200)]
+    server = pointer_server(tmp_path, lambda: where[0])
+    assert server._captcha_message("updated", 1, detection())["pointer"] == {"x": 0.0, "y": 0.0}
+    where[0] = (129, 219)
+    assert server._captcha_message("updated", 2, detection())["pointer"] == {"x": 1.0, "y": 1.0}
+    where[0] = (115, 210)
+    pointer = server._captcha_message("updated", 3, detection())["pointer"]
+    assert pointer == {"x": pytest.approx(15 / 29, abs=1e-4), "y": pytest.approx(10 / 19, abs=1e-4)}
+
+
+@pytest.mark.parametrize("position", [(99, 205), (130, 205), (110, 199), (110, 220), None])
+def test_a_pointer_away_from_the_dialog_is_not_reported(tmp_path, position):
+    server = pointer_server(tmp_path, lambda: position)
+    assert "pointer" not in server._captcha_message("updated", 1, detection())
+
+
+def test_the_pointer_is_only_reported_while_phones_may_interact(tmp_path):
+    server = pointer_server(tmp_path, lambda: (110, 210), interactive=False)
+    assert "pointer" not in server._captcha_message("updated", 1, detection())
+
+
+def test_a_pointer_that_cannot_be_read_does_not_stop_the_frame(tmp_path):
+    def unreadable():
+        raise OSError("GetCursorPos failed")
+
+    message = pointer_server(tmp_path, unreadable)._captcha_message("updated", 1, detection())
+    assert message["frame_id"] == 1 and "pointer" not in message

@@ -51,6 +51,8 @@ class Rig:
         self.targets = []
         self.focused = []
         self.web_commands = []
+        self.stays = []
+        self.typed = []
         self.web_statuses = []
         self.web_frames = []
         self.sessions = []
@@ -65,6 +67,7 @@ class Rig:
             clock=lambda: self.now,
             log=logging.getLogger("test"),
             interact=self._interact,
+            type_keys=self._type_keys,
             on_frame=lambda frame_id, detection: self.web_frames.append(
                 (frame_id, detection.profile_name if detection else None)
             ),
@@ -84,8 +87,13 @@ class Rig:
         self.focused.append(detection.placement)
         return self.result
 
-    def _interact(self, command, detection):
+    def _interact(self, command, detection, stay):
         self.web_commands.append((command, detection.placement))
+        self.stays.append(stay)
+        return self.result
+
+    def _type_keys(self, command, detection):
+        self.typed.append((command, detection.placement))
         return self.result
 
 
@@ -425,3 +433,65 @@ def test_mobile_command_rechecks_the_switch_on_the_tk_thread():
     rig.c.handle([Appeared(det())])
     rig.c.mobile_input({"type": "click", "frame_id": 1, "x": 0.2, "y": 0.3}, replies.append)
     assert len(rig.web_commands) == 1 and replies[-1] == "sent"
+
+
+def test_a_phone_gesture_keeps_the_focus_and_a_local_view_gesture_gives_it_back():
+    rig = Rig(cfg=Config(interactive_view=True))
+    rig.c.handle([Appeared(det())])
+    click = {"type": "click", "frame_id": 1, "x": 0.2, "y": 0.3}
+    rig.c.mobile_input(click, lambda status: None)
+    rig.c.web_input(click)
+    assert rig.stays == [True, False]
+
+
+def test_a_phone_types_live_and_focuses_the_answer_field():
+    rig = Rig(cfg=Config(interactive_view=True))
+    replies = []
+    rig.c.handle([Appeared(det())])
+    rig.c.mobile_input({"type": "focus_input", "frame_id": 1}, replies.append)
+    rig.c.mobile_input({"type": "text", "frame_id": 1, "text": "ab"}, replies.append)
+    rig.c.mobile_input({"type": "key", "frame_id": 1, "key": "enter"}, replies.append)
+    assert replies == ["sent", "sent", "sent"]
+    assert [command["type"] for command, _ in rig.web_commands] == ["focus_input"] and rig.stays == [True]
+    assert [command["type"] for command, _ in rig.typed] == ["text", "key"]
+    assert rig.relayed == [] and rig.panel.visible
+
+
+def test_live_typing_obeys_the_frame_the_switch_and_focus_mode():
+    off = Rig(cfg=Config(interactive_view=False))
+    replies = []
+    off.c.handle([Appeared(det())])
+    off.c.mobile_input({"type": "text", "frame_id": 1, "text": "a"}, replies.append)
+    stale = Rig(cfg=Config(interactive_view=True))
+    stale.c.handle([Appeared(det())])
+    stale.c.mobile_input({"type": "text", "frame_id": 7, "text": "a"}, replies.append)
+    focus = Rig(cfg=Config(interactive_view=True, relay="focus"))
+    focus.c.handle([Appeared(det())])
+    focus.c.mobile_input({"type": "key", "frame_id": 1, "key": "enter"}, replies.append)
+    assert replies == ["stream_off", "stale", "focus_mode"]
+    assert off.typed == stale.typed == focus.typed == []
+
+
+def test_the_local_view_cannot_type_live_into_the_game():
+    rig = Rig(cfg=Config(interactive_view=True))
+    rig.c.handle([Appeared(det())])
+    for command in (
+        {"type": "text", "frame_id": 1, "text": "a"},
+        {"type": "key", "frame_id": 1, "key": "enter"},
+        {"type": "focus_input", "frame_id": 1},
+    ):
+        rig.c.web_input(command)
+    assert rig.typed == [] and rig.web_commands == [] and rig.web_statuses == ["invalid"] * 3
+
+
+def test_a_live_typing_failure_is_reported_without_the_text(caplog):
+    rig = Rig(cfg=Config(interactive_view=True))
+
+    def boom(command, detection):
+        raise OSError("SendInput was blocked")
+
+    rig.c._type_keys = boom
+    replies = []
+    rig.c.handle([Appeared(det())])
+    rig.c.mobile_input({"type": "text", "frame_id": 1, "text": "s3cret"}, replies.append)
+    assert replies == ["error"] and "s3cret" not in caplog.text

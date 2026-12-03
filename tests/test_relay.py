@@ -12,6 +12,7 @@ from neha_captcha.relay import (
     focus_target,
     relay_answer,
     relay_interaction,
+    relay_keys,
 )
 
 PL = Placement(Rect(0, 0, 10, 10), Point(100, 153), Point(125, 248))
@@ -35,6 +36,12 @@ class Rig:
     def interact(self, command, placement=PL, cfg=Config(), **kwargs):
         return relay_interaction(
             command, placement, cfg, self.inp, self.win,
+            sleep=lambda seconds: self.sleeps.append(seconds), **kwargs,
+        )
+
+    def keys(self, command, cfg=Config(), **kwargs):
+        return relay_keys(
+            command, PL, cfg, self.inp, self.win,
             sleep=lambda seconds: self.sleeps.append(seconds), **kwargs,
         )
 
@@ -342,3 +349,63 @@ def test_web_interaction_keeps_the_elevation_and_cover_guards():
     result = covered.interact({"type": "click", "x": 0, "y": 0}, INTERACTIVE_PLACEMENT, target=77)
     assert result is RelayResult.NOT_FOCUSED
     assert not {"click", "mouse_down", "mouse_move", "mouse_up"} & set(covered.names)
+
+
+# -- driven from a phone: the focus stays in the dialog's window --
+
+
+def test_a_phone_click_leaves_the_pointer_and_the_focus_where_it_clicked():
+    rig = Rig()
+    assert rig.interact({"type": "click", "x": 0.5, "y": 1}, INTERACTIVE_PLACEMENT, stay=True) is RelayResult.SENT
+    assert rig.actions == [
+        ("window_at", 200, 300),
+        ("set_foreground", 77),
+        ("window_at", 200, 300),
+        ("mouse_down", 200, 300),
+        ("mouse_up", 200, 300),
+    ]
+    assert rig.win.foreground() == 77
+
+
+def test_a_phone_click_that_cannot_reach_the_window_still_gives_the_focus_back():
+    rig = Rig(covered_by=55, stays_covered=True)
+    result = rig.interact({"type": "click", "x": 0, "y": 0}, INTERACTIVE_PLACEMENT, target=77, stay=True)
+    assert result is RelayResult.NOT_FOCUSED and rig.win.foreground() == 11
+    assert not {"mouse_down", "mouse_up"} & set(rig.names)
+
+
+def test_focusing_the_answer_field_clicks_where_the_profile_says_it_is():
+    rig = Rig()
+    assert rig.interact({"type": "focus_input"}, INTERACTIVE_PLACEMENT, stay=True) is RelayResult.SENT
+    point = (INTERACTIVE_PLACEMENT.input.x, INTERACTIVE_PLACEMENT.input.y)
+    assert ("mouse_down", *point) in rig.actions and ("mouse_up", *point) in rig.actions
+    assert rig.win.foreground() == 77
+
+
+def test_live_text_is_typed_into_the_dialogs_window_without_a_click():
+    rig = Rig()
+    assert rig.keys({"type": "text", "text": "ab1"}) is RelayResult.SENT
+    assert rig.actions == [("window_at", 100, 153), ("set_foreground", 77), ("type_scancode", "ab1")]
+    assert rig.win.foreground() == 77
+
+
+def test_live_text_follows_the_typing_setting():
+    rig = Rig()
+    rig.keys({"type": "text", "text": "ab"}, cfg=Config(typing="unicode"))
+    assert ("type_unicode", "ab") in rig.actions
+
+
+def test_a_window_already_in_front_is_not_focused_again_for_every_key():
+    rig = Rig(previous=77)
+    assert rig.keys({"type": "key", "key": "backspace"}, target=77) is RelayResult.SENT
+    assert rig.actions == [("key_combo", "backspace")] and rig.sleeps == []
+
+
+def test_live_keys_are_not_sent_when_the_window_cannot_take_them():
+    assert Rig(elevated=True).keys({"type": "text", "text": "a"}) is RelayResult.NEEDS_ADMIN
+    stuck = Rig(focus_works=False)
+    assert stuck.keys({"type": "text", "text": "a"}) is RelayResult.NOT_FOCUSED
+    gone = Rig(target=0)
+    assert gone.keys({"type": "key", "key": "enter"}) is RelayResult.NO_WINDOW
+    for rig in (stuck, gone):
+        assert not {"type_scancode", "type_unicode", "key_combo"} & set(rig.names)

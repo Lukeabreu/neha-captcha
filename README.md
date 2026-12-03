@@ -168,8 +168,9 @@ to the pictured dialog and carry a frame ID. A new frame goes out on every scree
 interaction usually names one that is a check or two old; it is relayed as long as the dialog is
 still where that frame showed it, and refused if the dialog has moved since or the frame belongs
 to an earlier appearance. A missed check also blocks input until the dialog is found again. Clicks
-and drags retain the foreground-window, covered-window and elevation checks, and restore the
-pointer and previous focus afterwards.
+and drags retain the foreground-window, covered-window and elevation checks. From the local page
+they restore the pointer and previous focus afterwards; from a phone they leave both in the
+dialog's window, since whoever is on the phone is not using this PC.
 
 A click holds the button briefly before releasing it, and a drag is replayed at the pace it was
 made (each point may carry `t`, milliseconds since the press; a drag longer than three seconds is
@@ -191,9 +192,19 @@ Android. To pair a phone:
 
 The phone receives the captcha image and a two-minute countdown even when **Allow answers** is off.
 In that default mode it tells you to open the game on your PC and offers no remote input. With the
-switch on, answer, tap and drag commands use the same frame and window protections as the local
+switch on, tap, drag and typing commands use the same frame and window protections as the local
 WebSocket view. Turning the switch off also invalidates mobile commands already waiting in the
 desktop queue.
+
+The phone types live: what you type on its keyboard is entered in the dialog's window key by key,
+through the `typing` setting, with no separate answer to send. Opening the phone keyboard clicks
+the profile's answer field first. Only text and the Backspace, Enter, Tab and Esc keys are accepted,
+one at a time and only while a captcha is on screen: there are no modifiers or shortcuts, so a
+paired phone cannot drive the rest of the PC.
+
+A screen capture leaves the mouse pointer out, so with the switch on each picture also says where
+the PC's pointer is over the dialog (`pointer`, as fractions of it; absent when it is elsewhere),
+and the app draws it there.
 
 Pairing uses a short-lived QR credential followed by a per-device auth token. The desktop stores
 only auth-token hashes, plus each phone's alert topic when it has remote alerts on, in the
@@ -299,7 +310,7 @@ with its explanations, so hand-written comments in it are not kept.
 | `paste_settle_ms` | `100` | For `paste`: wait before the clipboard is put back |
 | `hotkey` | `"ctrl+alt+c"` | Global hotkey to bring the captcha window forward |
 | `macro_hotkey` | `""` | Standard key/combo pressed by the macro pause/resume button on the panel and on paired phones |
-| `interactive_view` | `false` | Allow answers/clicks/drags from localhost and paired phones; phone images/alerts work either way |
+| `interactive_view` | `false` | Allow answers/clicks/drags from localhost and clicks/drags/live typing from paired phones; phone images/alerts work either way |
 | `push_enabled` | `false` | Alert paired phones through ntfy when a captcha appears, also while the phone app is closed |
 | `push_server` | `"https://ntfy.sh"` | The ntfy server alerts are published to; the ntfy app on the phone must use the same one |
 | `sound_file` | `""` | A `.wav` to use instead of the built-in alert |
@@ -425,7 +436,8 @@ window; use borderless or windowed mode.
 - Exclusive-fullscreen programs cannot show the panel on top and cannot be captured in `window`
   mode.
 - A program protected against synthetic input may ignore or act on the optional web `paste`,
-  `type`, click and drag relays. The desktop panel sends no synthetic input.
+  `type`, click and drag relays and on a phone's live typing. The desktop panel sends no synthetic
+  input.
 - `window` capture assumes the target is DPI aware.
 - The exe is not code signed.
 

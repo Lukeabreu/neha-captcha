@@ -21,6 +21,10 @@ MAX_COMMAND_BYTES = 16_384
 MAX_ANSWER = 128
 MAX_DRAG_POINTS = 64
 MAX_DRAG_MS = 60_000
+MAX_LIVE_TEXT = 64
+# Keys a phone may press one at a time. No modifiers and no combos: the socket
+# is plain LAN traffic and must not become a way to drive the whole PC.
+LIVE_KEYS = ("backspace", "enter", "tab", "esc")
 
 
 def parse_command(raw: str | bytes) -> dict:
@@ -54,6 +58,22 @@ def parse_command(raw: str | bytes) -> dict:
             "frame_id": value["frame_id"],
             "points": [_point(point, timed=True) for point in points],
         }
+    if kind == "focus_input":
+        return {"type": kind, "frame_id": value["frame_id"]}
+    if kind == "text":
+        text = value.get("text")
+        if (
+            not isinstance(text, str)
+            or not 1 <= len(text) <= MAX_LIVE_TEXT
+            or any(ord(character) < 0x20 or ord(character) == 0x7F for character in text)
+        ):
+            raise ValueError("invalid text")
+        return {"type": kind, "frame_id": value["frame_id"], "text": text}
+    if kind == "key":
+        key = value.get("key")
+        if key not in LIVE_KEYS:
+            raise ValueError("invalid key")
+        return {"type": kind, "frame_id": value["frame_id"], "key": key}
     raise ValueError("unknown command")
 
 

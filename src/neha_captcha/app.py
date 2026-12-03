@@ -34,7 +34,7 @@ from .mobile import (
 from .paths import app_dir, resource_dir
 from .profiles import Profile, Rect, load_profiles
 from .push import PushNotifier
-from .relay import focus_target, relay_answer, relay_interaction
+from .relay import focus_target, relay_answer, relay_interaction, relay_keys
 from .update import Release, check_for_update, fetch_latest, is_newer, poll_updates
 from .watcher import Watcher
 from .web import WebServer
@@ -415,6 +415,7 @@ class App:
             on_appeared=self.push.notify,
             on_macro=lambda reply: self.actions.put(("macro_toggle", reply)),
             on_push_test=self.push.test,
+            pointer=lambda: self._inputs.cursor_pos() if self._inputs is not None else None,
         )
 
         self.icon = self._tray_icon()
@@ -499,9 +500,12 @@ class App:
                 restore_to=self._last_external or None, target=detection.hwnd,
             ),
             focus=lambda detection: focus_target(detection.placement, self._windows, target=detection.hwnd),
-            interact=lambda command, detection: relay_interaction(
+            interact=lambda command, detection, stay: relay_interaction(
                 command, detection.placement, cfg, inputs, self._windows,
-                restore_to=self._last_external or None, target=detection.hwnd,
+                restore_to=self._last_external or None, target=detection.hwnd, stay=stay,
+            ),
+            type_keys=lambda command, detection: relay_keys(
+                command, detection.placement, cfg, inputs, self._windows, target=detection.hwnd,
             ),
             on_frame=self._publish_web_frame,
             on_session=self._mobile_session,

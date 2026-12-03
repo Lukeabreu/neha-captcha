@@ -233,8 +233,10 @@ class MobileServer:
         on_appeared: Callable[[int, int], None] | None = None,
         on_macro: Callable[[Callable[[str], None]], None] | None = None,
         on_push_test: Callable[[str], bool] | None = None,
+        pointer: Callable[[], tuple[int, int] | None] | None = None,
     ) -> None:
         self._store = store
+        self._pointer = pointer
         self._on_command = on_command
         self._on_appeared = on_appeared
         self._on_macro = on_macro
@@ -385,7 +387,7 @@ class MobileServer:
         if not ok:
             raise ValueError("could not encode the captcha frame")
         height, width = detection.crop.shape[:2]
-        return {
+        message = {
             "type": "captcha",
             "event": event,
             "session_id": self._session_id,
@@ -396,6 +398,29 @@ class MobileServer:
             "interactive": self._interactive,
             "expires_at": self._expires_at_ms,
             "image": base64.b64encode(encoded.tobytes()).decode("ascii"),
+        }
+        pointer = self._pointer_over(detection.placement.dialog)
+        if pointer is not None:
+            message["pointer"] = pointer
+        return message
+
+    def _pointer_over(self, dialog) -> dict | None:
+        """Where the PC's pointer is over the dialog, as fractions of it, for a phone
+        that drives it: the picture is a screen capture, which leaves the pointer out."""
+        if self._pointer is None or not self._interactive:
+            return None
+        try:
+            position = self._pointer()
+        except OSError:
+            return None
+        if position is None:
+            return None
+        x, y = position
+        if not (dialog.x <= x < dialog.x + dialog.w and dialog.y <= y < dialog.y + dialog.h):
+            return None
+        return {
+            "x": round((x - dialog.x) / max(dialog.w - 1, 1), 4),
+            "y": round((y - dialog.y) / max(dialog.h - 1, 1), 4),
         }
 
     def _broadcast(self, message: dict) -> None:
