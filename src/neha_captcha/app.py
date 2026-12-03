@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 import webbrowser
+from collections.abc import Callable
 from dataclasses import replace
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -16,12 +17,20 @@ import cv2
 
 from . import __version__
 from .capture import Frame, GuardedSource, ScreenSource, WindowSource
-from .config import Config, load_config, save_config
+from .config import Config, load_config, push_server_url, save_config
 from .controller import Controller
 from .debug import save_debug_frame, save_lost_frames
 from .detect import Match, best_match, search_region
 from .keys import parse_hotkey, parse_key_combo
-from .mobile import DEVICES_FILE, MobileServer, PairedDevices, PairingError
+from .mobile import (
+    DEVICES_FILE,
+    MACRO_NONE,
+    MACRO_PAUSED,
+    MACRO_RUNNING,
+    MobileServer,
+    PairedDevices,
+    PairingError,
+)
 from .paths import app_dir, resource_dir
 from .profiles import Profile, Rect, load_profiles
 from .push import PushNotifier
@@ -33,6 +42,8 @@ from .web import WebServer
 APP_NAME = "neha-captcha"
 LOG_NAME = f"{APP_NAME}.log"
 POLL_MS = 50
+# Long enough for a macro tool that polls the keyboard to see the key down.
+MACRO_KEY_HOLD_S = 0.05
 CRASH_LOG_NAME = f"{APP_NAME}-crash.log"
 
 
@@ -102,6 +113,7 @@ class ActionPump:
         on_pause_changed=lambda: None,
         on_update=lambda release: None,
         on_settings=lambda: None,
+        on_macro=lambda reply: None,
     ) -> None:
         self._actions = actions
         # Public: saving settings rebuilds the controller and swaps it in here.
@@ -110,6 +122,7 @@ class ActionPump:
         self._on_pause_changed = on_pause_changed
         self._on_update = on_update
         self._on_settings = on_settings
+        self._on_macro = on_macro
 
     def process(self) -> bool:
         """False once quit was requested."""
@@ -138,6 +151,8 @@ class ActionPump:
                     self._on_update(payload)
                 elif kind == "settings":
                     self._on_settings()
+                elif kind == "macro_toggle":
+                    self._on_macro(payload)
             except Exception:
                 self._log.exception("%s action failed", kind)
 
@@ -398,6 +413,8 @@ class App:
             lambda command, reply: self.actions.put(("mobile_input", (command, reply))),
             log=self.log,
             on_appeared=self.push.notify,
+            on_macro=lambda reply: self.actions.put(("macro_toggle", reply)),
+            on_push_test=self.push.test,
         )
 
         self.icon = self._tray_icon()
@@ -409,6 +426,7 @@ class App:
             on_pause_changed=self.icon.update_menu,
             on_update=self._update_found,
             on_settings=self.open_settings,
+            on_macro=self._toggle_macro,
         )
 
     def apply(self, cfg: Config) -> None:
@@ -427,7 +445,7 @@ class App:
 
         self.cfg = cfg
         self.log.setLevel(logging.DEBUG if cfg.debug else logging.INFO)
-        self.push.configure(cfg.push_enabled, cfg.firebase_credentials)
+        self.push.configure(cfg.push_enabled, cfg.push_server)
         # The mobile service runs whenever the app runs; the switch only controls interaction.
         if not self.mobile.running:
             try:
@@ -436,6 +454,8 @@ class App:
             except Exception:
                 self.log.exception("mobile service is unavailable; the desktop panel still works")
         self.mobile.set_interactive(cfg.interactive_view)
+        self.mobile.set_push_server(push_server_url(cfg.push_server) if cfg.push_enabled else None)
+        self.mobile.set_macro(self._macro_state())
         if cfg.interactive_view:
             if self.web.url is None:
                 try:
@@ -512,17 +532,27 @@ class App:
         )
         self.icon.update_menu()
 
-    def _toggle_macro(self) -> None:
+    def _macro_state(self) -> str:
+        if self.cfg is None or not self.cfg.macro_hotkey:
+            return MACRO_NONE
+        return MACRO_PAUSED if self._macro_paused else MACRO_RUNNING
+
+    def _toggle_macro(self, reply: Callable[[str], None] = lambda status: None) -> None:
+        """Presses the macro pause key, for the panel's button or a paired phone. Tk thread only."""
         if self.cfg is None or not self.cfg.macro_hotkey or self._inputs is None:
+            reply("macro_off")
             return
         try:
-            self._inputs.key_combo(*parse_key_combo(self.cfg.macro_hotkey))
+            self._inputs.key_combo(*parse_key_combo(self.cfg.macro_hotkey), hold_s=MACRO_KEY_HOLD_S)
         except (OSError, ValueError) as error:
             self.log.error("macro toggle key was not sent: %s", error)
             self.panel.set_message(f"macro key was not sent: {error}")
+            reply("error")
             return
         self._macro_paused = not self._macro_paused
         self.panel.set_macro_paused(self._macro_paused)
+        self.mobile.set_macro(self._macro_state())
+        reply("sent")
         self.panel.set_message(
             "macro pause key sent; check the macro tool before typing"
             if self._macro_paused

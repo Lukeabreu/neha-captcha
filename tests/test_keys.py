@@ -23,7 +23,14 @@ def test_parse_hotkey():
 
 @pytest.mark.parametrize(
     "text,expected",
-    [("f13", ("f13",)), ("F24", ("f24",)), ("ctrl+alt+g", ("ctrl", "alt", "g")), ("enter", ("enter",))],
+    [
+        ("f13", ("f13",)),
+        ("F24", ("f24",)),
+        ("ctrl+alt+g", ("ctrl", "alt", "g")),
+        ("enter", ("enter",)),
+        ("ScrollLock", ("scrolllock",)),
+        ("pause", ("pause",)),
+    ],
 )
 def test_parse_macro_key_combo(text, expected):
     assert parse_key_combo(text) == expected

@@ -14,6 +14,7 @@ import hmac
 import ipaddress
 import json
 import logging
+import re
 import secrets
 import socket
 import stat
@@ -22,7 +23,6 @@ import time
 from collections import deque
 from collections.abc import Callable
 from pathlib import Path
-from typing import NamedTuple
 from urllib.parse import urlsplit
 
 import cv2
@@ -42,16 +42,17 @@ MAX_HANDSHAKE_FAILURES = 5
 FAILURE_WINDOW_S = 60
 MAX_DEVICE_ID = 128
 MAX_DEVICES = 64
-MAX_PUSH_TOKEN = 4096
+# The shape of the ntfy topics made here, checked again when the file is read back.
+PUSH_TOPIC = re.compile(r"neha-[0-9a-f]{32}")
 PROTOCOL = 1
 
+# The macro pause key as paired phones see it. Which of the last two holds is a
+# guess from the presses sent here; the macro tool's own state cannot be read.
+MACRO_NONE = "none"
+MACRO_RUNNING = "running"
+MACRO_PAUSED = "paused"
+
 DEVICES_FILE = "paired_devices.json"
-
-
-class PushRegistration(NamedTuple):
-    device_id: str
-    token: str
-    platform: str
 
 
 class PairingError(Exception):
@@ -90,13 +91,13 @@ def hash_token(token: str) -> str:
 
 
 class PairedDevices:
-    """Atomic owner-only store for auth-token hashes and device push tokens."""
+    """Atomic owner-only store for auth-token hashes and each device's alert topic."""
 
     def __init__(self, path: Path, log: logging.Logger | None = None) -> None:
         self._path = path
         self._log = log or logging.getLogger(__name__)
         self._lock = threading.Lock()
-        self._pc_id, self._tokens, self._push_tokens = self._load()
+        self._pc_id, self._tokens, self._push_topics = self._load()
 
     @property
     def pc_id(self) -> str:
@@ -108,69 +109,65 @@ class PairedDevices:
         return expected is not None and hmac.compare_digest(expected, hash_token(token))
 
     def set_token(self, device_id: str, token: str) -> None:
-        """Stores only the hash; re-pairing rotates auth and resets push registration."""
+        """Stores only the hash; re-pairing rotates auth and forgets the alert topic."""
         with self._lock:
             self._tokens.pop(device_id, None)
             self._tokens[device_id] = hash_token(token)
-            self._push_tokens.pop(device_id, None)
+            self._push_topics.pop(device_id, None)
             while len(self._tokens) > MAX_DEVICES:
                 evicted = next(iter(self._tokens))
                 self._tokens.pop(evicted)
-                self._push_tokens.pop(evicted, None)
+                self._push_topics.pop(evicted, None)
             self._save()
 
-    def set_push_token(self, device_id: str, token: str, platform: str) -> None:
-        if device_id not in self._tokens:
-            raise ValueError("device is not paired")
-        if not isinstance(token, str) or not 1 <= len(token) <= MAX_PUSH_TOKEN or token.strip() != token:
-            raise ValueError("invalid push token")
-        if platform not in ("ios", "android"):
-            raise ValueError("invalid push platform")
+    def enable_push(self, device_id: str) -> str:
+        """The ntfy topic this PC alerts the device on, made on first use.
+
+        Whoever knows a topic can read its alerts, so it is random, one per
+        device, and never logged.
+        """
         with self._lock:
             if device_id not in self._tokens:
                 raise ValueError("device is not paired")
-            for other, registration in list(self._push_tokens.items()):
-                if other != device_id and registration["token"] == token:
-                    self._push_tokens.pop(other)
-            self._push_tokens[device_id] = {"token": token, "platform": platform}
-            self._save()
+            topic = self._push_topics.get(device_id)
+            if topic is None:
+                topic = f"neha-{secrets.token_hex(16)}"
+                self._push_topics[device_id] = topic
+                self._save()
+            return topic
 
-    def clear_push_token(self, device_id: str, token: str | None = None) -> None:
+    def disable_push(self, device_id: str) -> None:
         with self._lock:
-            current = self._push_tokens.get(device_id)
-            if current is not None and (token is None or current["token"] == token):
-                self._push_tokens.pop(device_id)
+            if self._push_topics.pop(device_id, None) is not None:
                 self._save()
 
-    def push_registrations(self) -> list[PushRegistration]:
+    def push_topic(self, device_id: str) -> str | None:
         with self._lock:
-            return [
-                PushRegistration(device_id, value["token"], value["platform"])
-                for device_id, value in self._push_tokens.items()
-            ]
+            return self._push_topics.get(device_id)
 
-    def _load(self) -> tuple[str, dict[str, str], dict[str, dict[str, str]]]:
+    def push_topics(self) -> list[str]:
+        with self._lock:
+            return list(self._push_topics.values())
+
+    def _load(self) -> tuple[str, dict[str, str], dict[str, str]]:
         try:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
             pc_id = raw["pc_id"]
             devices = raw["devices"]
-            push_tokens = raw.get("push_tokens", {})
             if not isinstance(pc_id, str) or not pc_id:
                 raise ValueError("bad pc_id")
             if not isinstance(devices, dict) or not all(
                 isinstance(key, str) and isinstance(value, str) for key, value in devices.items()
             ):
                 raise ValueError("bad devices")
-            if not isinstance(push_tokens, dict) or not all(
-                isinstance(key, str)
-                and isinstance(value, dict)
-                and isinstance(value.get("token"), str)
-                and value.get("platform") in ("ios", "android")
-                for key, value in push_tokens.items()
-            ):
-                raise ValueError("bad push tokens")
-            push_tokens = {key: value for key, value in push_tokens.items() if key in devices}
-            return pc_id, dict(devices), push_tokens
+            # Damaged topics only switch remote alerts off; the pairings stay.
+            topics = raw.get("push_topics")
+            topics = {
+                key: value
+                for key, value in (topics.items() if isinstance(topics, dict) else ())
+                if key in devices and isinstance(value, str) and PUSH_TOPIC.fullmatch(value)
+            }
+            return pc_id, dict(devices), topics
         except FileNotFoundError:
             pass
         except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as error:
@@ -178,7 +175,7 @@ class PairedDevices:
             self._log.warning("%s could not be read, starting unpaired: %s", self._path.name, error)
         pc_id = f"pc-{secrets.token_hex(8)}"
         self._tokens = {}
-        self._push_tokens = {}
+        self._push_topics = {}
         self._pc_id = pc_id
         self._save()
         return pc_id, {}, {}
@@ -186,7 +183,7 @@ class PairedDevices:
     def _save(self) -> None:
         # Lock is held by the caller. Written beside the target and swapped in.
         body = json.dumps(
-            {"pc_id": self._pc_id, "devices": self._tokens, "push_tokens": self._push_tokens}, indent=1
+            {"pc_id": self._pc_id, "devices": self._tokens, "push_topics": self._push_topics}, indent=1
         )
         temporary = self._path.with_name(self._path.name + ".tmp")
         try:
@@ -219,7 +216,9 @@ class MobileServer:
 
     `on_command(command, reply)` is called on the asyncio thread with a validated
     command whose switch check passed; it must enqueue the command on the Tk
-    action queue and eventually call `reply(status)` from there.
+    action queue and eventually call `reply(status)` from there. `on_macro(reply)`
+    is the same for a request to press the macro pause key. `on_push_test(topic)`
+    queues a test alert to one phone and says whether remote alerts are on.
     """
 
     def __init__(
@@ -232,10 +231,14 @@ class MobileServer:
         log: logging.Logger | None = None,
         clock: Callable[[], float] = time.time,
         on_appeared: Callable[[int, int], None] | None = None,
+        on_macro: Callable[[Callable[[str], None]], None] | None = None,
+        on_push_test: Callable[[str], bool] | None = None,
     ) -> None:
         self._store = store
         self._on_command = on_command
         self._on_appeared = on_appeared
+        self._on_macro = on_macro
+        self._on_push_test = on_push_test
         self._name = name if name is not None else socket.gethostname()
         self._host = host
         self._preferred_port = port
@@ -253,6 +256,8 @@ class MobileServer:
         # Swapped as whole objects, so the asyncio thread always reads one consistent value.
         self._pairing: tuple[str, float] | None = None  # (current pairing token, expiry)
         self._interactive = False
+        self._macro = MACRO_NONE
+        self._push_server: str | None = None
         self._session_id = 0
         self._expires_at_ms = 0
         self._session_active = False
@@ -327,7 +332,24 @@ class MobileServer:
             return
         self._interactive = interactive
         self._latest_state = {**self._latest_state, "interactive": interactive}
-        self._broadcast({"type": "state", "interactive": interactive})
+        self._broadcast({"type": "state", **self._settings()})
+
+    def set_macro(self, macro: str) -> None:
+        """What the phone's macro button shows: MACRO_NONE hides it."""
+        if macro == self._macro:
+            return
+        self._macro = macro
+        self._broadcast({"type": "state", **self._settings()})
+
+    def set_push_server(self, server: str | None) -> None:
+        """The ntfy server remote alerts go through, or None while they are off."""
+        if server == self._push_server:
+            return
+        self._push_server = server
+        self._broadcast({"type": "state", **self._settings()})
+
+    def _settings(self) -> dict:
+        return {"interactive": self._interactive, "macro": self._macro, "push_server": self._push_server}
 
     def publish_appeared(self, frame_id: int, detection: Detection) -> None:
         self._session_id += 1
@@ -509,7 +531,10 @@ class MobileServer:
         else:
             raise _HandshakeFailed("unauthorized")
         welcome.append(
-            {"type": "ready", "v": PROTOCOL, "pc_id": self._store.pc_id, "name": self._name, "interactive": self._interactive}
+            {
+                "type": "ready", "v": PROTOCOL, "pc_id": self._store.pc_id, "name": self._name,
+                **self._settings(), "push_topic": self._store.push_topic(device_id),
+            }
         )
         welcome.append(self._latest_state)
         return device_id, welcome
@@ -558,17 +583,36 @@ class MobileServer:
             # One broken client must never take the server down.
             self._log.exception("mobile client %s failed", address)
 
+    def _toggle_macro(self, client: _Client) -> None:
+        # Not behind the interaction switch: the key is one the user configured for
+        # exactly this, and pausing matters most when the answer is typed at the PC.
+        if self._on_macro is None or self._macro == MACRO_NONE:
+            self._queue(client, {"type": "result", "status": "macro_off"})
+            return
+        try:
+            self._on_macro(lambda status: self._reply(client, status))
+        except Exception:
+            self._log.exception("could not enqueue a macro toggle")
+            self._queue(client, {"type": "result", "status": "error"})
+
     def _command(self, client: _Client, raw: str | bytes) -> None:
         try:
             value = json.loads(raw)
             if isinstance(value, dict) and value.get("type") in ("push_register", "push_unregister"):
                 if value["type"] == "push_register":
-                    self._store.set_push_token(
-                        client.device_id, value.get("token"), value.get("platform")
-                    )
+                    topic = self._store.enable_push(client.device_id)
                 else:
-                    self._store.clear_push_token(client.device_id)
-                self._queue(client, {"type": "result", "status": "sent"})
+                    self._store.disable_push(client.device_id)
+                    topic = None
+                self._queue(client, {"type": "push", "topic": topic})
+                return
+            if isinstance(value, dict) and value.get("type") == "macro_toggle":
+                self._toggle_macro(client)
+                return
+            if isinstance(value, dict) and value.get("type") == "push_test":
+                topic = self._store.push_topic(client.device_id)
+                queued = topic is not None and self._on_push_test is not None and self._on_push_test(topic)
+                self._queue(client, {"type": "result", "status": "sent" if queued else "push_off"})
                 return
             command = parse_command(raw)
         except (UnicodeDecodeError, ValueError, TypeError, json.JSONDecodeError):

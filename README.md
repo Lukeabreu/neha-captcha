@@ -130,12 +130,21 @@ icon opens Settings.
 ## Pausing an external macro
 
 Set **Macro › Pause/resume key** to the key or combo that toggles your external macro, such as
-`f13` or `ctrl+alt+g`. The captcha panel then has a **Pause macro** / **Resume macro** button.
-Pause the macro before entering the captcha and resume it after the dialog is solved.
+`f13`, `scrolllock` or `ctrl+alt+g`. The captcha panel then has a **Pause macro** / **Resume
+macro** button, and so does the mobile app for every paired phone. The phone's button works
+whether or not **Allow answers** is on: it can only press this one key. Pause the macro before
+entering the captcha and resume it after the dialog is solved.
 
-The button sends the key through Windows and changes its label only after a successful send. It
-cannot read the macro tool's actual state, so check that the macro stopped before typing. A failed
-send leaves the label unchanged and shows an error.
+The button sends the key through Windows, held for a twentieth of a second, and changes its label
+only after a successful send. It cannot read the macro tool's actual state, so check that the
+macro stopped before typing; pressing the real key yourself leaves the label one step behind. A
+failed send leaves the label unchanged and shows an error.
+
+The key is a simulated one. A tool that listens for Windows keys (AutoHotkey and similar) sees it.
+Macros that run from a hardware key of the device itself, as iCUE and G HUB assignments do, are
+started and stopped by that physical key and may not react to a simulated press: try the button
+with your tool before relying on it. A script that polls a lock key, such as a G HUB Lua script
+checking Scroll Lock, can be paused with `scrolllock`.
 
 Proprietary Corsair **G** keys, including G2, are not standard Windows keys and cannot be emitted
 directly by this feature. Configure the macro tool to toggle on a standard key or combo instead.
@@ -187,20 +196,31 @@ WebSocket view. Turning the switch off also invalidates mobile commands already 
 desktop queue.
 
 Pairing uses a short-lived QR credential followed by a per-device auth token. The desktop stores
-only auth-token hashes, plus FCM registrations when remote push is enabled, in the owner-only
-`paired_devices.json`. Tokens, QR payloads and answers are never logged. The WebSocket is plaintext
+only auth-token hashes, plus each phone's alert topic when it has remote alerts on, in the
+owner-only `paired_devices.json`. Tokens, QR payloads and answers are never logged. The WebSocket is plaintext
 transport intended for a trusted LAN, not the internet.
 
-The running app can always show local notifications driven by its WebSocket. Optional remote push
-also works while the app is suspended: Firebase Cloud Messaging delivers to Android and through
-APNs to iOS. To enable it, follow the Firebase/APNs setup in the mobile repository, then select
-**Settings › Phone › Remote push** and your Firebase service-account JSON in **Firebase account**.
-Keep that credential private and outside the app folder; it is never bundled or sent to a phone.
+The running app can always show local notifications driven by its WebSocket. Remote alerts also
+reach a phone whose app is closed, on iOS and Android, through [ntfy](https://ntfy.sh): no account,
+no Apple developer membership and no Firebase project are involved.
 
-Remote alerts contain only the PC/session identifiers and expiry, never the captcha image or answer.
-They are sent once for a new captcha, not for image updates or dismissal. Push works outside the LAN,
-but pairing, pictures and interactive commands still require the authenticated LAN WebSocket. An
-iOS simulator can show the layout but cannot receive cloud FCM; test remote push on a physical phone.
+1. Install the ntfy app on the phone.
+2. On the PC, turn on **Settings › Phone › Remote alerts**.
+3. In the mobile app, open the paired PC, turn on **Alerts while the app is closed** and follow the
+   button that subscribes the ntfy app to this phone's topic.
+
+Each paired phone has its own random topic, made by this PC when the phone turns alerts on and
+handed to it over the paired connection. Turning alerts off on the phone, or pairing it again,
+makes the PC forget the topic. The PC publishes one message per new captcha to each registered
+phone, not for image updates or dismissal. The message holds a fixed text and the PC's name, never
+the captcha image or answer. Anyone who learns a topic could read those alerts, so it is kept only
+in the owner-only pairing file and never logged.
+
+**ntfy server** is `https://ntfy.sh` unless you change it. The public server allows 250 messages
+a day from one network address; a captcha sends one message per registered phone. A server of your
+own lifts that limit and works for Android, but an iPhone only receives instantly through ntfy.sh,
+so a self-hosted server must still forward to it. The alert needs internet on both sides, while
+pairing, pictures and answers still use the LAN connection.
 
 Both presentation options retain the capture limits: a minimised window, an unavailable monitor
 and a hidden dialog in `capture = "screen"` mode still cannot provide a picture.
@@ -278,10 +298,10 @@ with its explanations, so hand-written comments in it are not kept.
 | `key_delay_ms` | `30` | Pause between each click and key |
 | `paste_settle_ms` | `100` | For `paste`: wait before the clipboard is put back |
 | `hotkey` | `"ctrl+alt+c"` | Global hotkey to bring the captcha window forward |
-| `macro_hotkey` | `""` | Standard key/combo for the panel's macro pause/resume button |
+| `macro_hotkey` | `""` | Standard key/combo pressed by the macro pause/resume button on the panel and on paired phones |
 | `interactive_view` | `false` | Allow answers/clicks/drags from localhost and paired phones; phone images/alerts work either way |
-| `push_enabled` | `false` | Send metadata-only alerts through FCM/APNs while the phone app is suspended |
-| `firebase_credentials` | `""` | Private Firebase service-account JSON on this PC; required when remote push is on |
+| `push_enabled` | `false` | Alert paired phones through ntfy when a captcha appears, also while the phone app is closed |
+| `push_server` | `"https://ntfy.sh"` | The ntfy server alerts are published to; the ntfy app on the phone must use the same one |
 | `sound_file` | `""` | A `.wav` to use instead of the built-in alert |
 | `sound_repeat_s` | `10` | Seconds between repeats while unanswered; `0` plays once |
 | `update_check` | `true` | Look for newer releases |
@@ -411,14 +431,14 @@ window; use borderless or windowed mode.
 
 ## Where the data lives
 
-The app writes these files next to the exe. Keep the Firebase service-account JSON elsewhere:
+The app writes these files next to the exe:
 
 | File | What |
 | --- | --- |
 | `config.toml` | Settings |
 | `neha-captcha.log` | Detection and relay events, rotated at 1 MB (the typed answer is never logged) |
 | `neha-captcha-crash.log` | Written only if the app dies inside native code; empty otherwise |
-| `paired_devices.json` | Stable PC ID, SHA-256 hashes of auth tokens, and FCM registrations; owner-only file, never logged |
+| `paired_devices.json` | Stable PC ID, SHA-256 hashes of auth tokens, and each phone's alert topic; owner-only file, never logged |
 | `profiles/` | Your own profiles (optional) |
 | `debug/` | Last frame per profile and pictures of the screen from the last five times a dialog was lost, only with `debug = true` |
 
@@ -436,7 +456,7 @@ src/neha_captcha/
   relay.py        answer, click and drag relay sequences
   web.py          localhost HTTP/WebSocket server
   mobile.py       authenticated LAN phone pairing and captcha delivery
-  push.py         asynchronous metadata-only FCM/APNs alerts
+  push.py         asynchronous metadata-only ntfy alerts
   pairing.py      the QR pairing window
   panel.py        the visual Tk panel and Go to window button
   settings.py     the settings window

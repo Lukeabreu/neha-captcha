@@ -21,7 +21,7 @@ class FakeInput:
     def mouse_up(self, x, y):
         self.calls.append(("mouse_up", x, y))
 
-    def key_combo(self, *keys):
+    def key_combo(self, *keys, hold_s=0.0):
         self.calls.append(("key_combo", *keys))
 
     def type_scancode(self, text):
