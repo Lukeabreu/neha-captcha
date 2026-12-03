@@ -14,6 +14,7 @@ from .keys import scancode_for, shift_for
 _HOST = "127.0.0.1"
 _API_PORT = 3242
 _USB_PORT = 3241
+_REQUEST_TIMEOUT_S = 10
 
 _SET1_TO_HID = {
     0x02: 0x1E, 0x03: 0x1F, 0x04: 0x20, 0x05: 0x21, 0x06: 0x22,
@@ -166,7 +167,7 @@ class ViiperClient:
         raise OSError("VIIPER did not start within five seconds")
 
     def _request(self, path: str) -> dict:
-        with self._socket((self.host, self.api_port), timeout=2) as connection:
+        with self._socket((self.host, self.api_port), timeout=_REQUEST_TIMEOUT_S) as connection:
             connection.sendall(path.encode("utf-8") + b"\0")
             chunks = []
             while True:

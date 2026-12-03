@@ -166,6 +166,17 @@ def test_management_requests_are_null_terminated_json(tmp_path):
     assert connection.sent == [b"bus/create\0"]
 
 
+def test_management_requests_allow_time_for_the_first_driver_attachment(tmp_path):
+    timeouts = []
+    client = ViiperClient(
+        tmp_path / "viiper.exe", tmp_path, logging.getLogger("test"),
+        socket_factory=lambda address, timeout: timeouts.append(timeout) or FakeSocket(),
+        which=lambda name: "usbip.exe",
+    )
+    client._request("bus/create")
+    assert timeouts == [10]
+
+
 def test_management_errors_name_the_server_problem(tmp_path):
     problem = {"status": 409, "title": "Conflict", "detail": "busy"}
     client = client_with_socket(tmp_path, FakeSocket(json.dumps(problem).encode()))
