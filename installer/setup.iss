@@ -42,8 +42,8 @@ Name: "{autoprograms}\Neha Captcha"; Filename: "{app}\neha-captcha.exe"
 Name: "{autodesktop}\Neha Captcha"; Filename: "{app}\neha-captcha.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\neha-captcha.exe"; Description: "Launch Neha Captcha"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\neha-captcha.exe"; Flags: nowait runasoriginaluser; Check: AutoUpdateLaunch
+Filename: "{app}\neha-captcha.exe"; Description: "Launch Neha Captcha"; Flags: nowait postinstall skipifsilent shellexec
+Filename: "{app}\neha-captcha.exe"; Flags: nowait runasoriginaluser shellexec; Check: AutoUpdateLaunch
 
 [Code]
 function UsbipInstalled: Boolean;
