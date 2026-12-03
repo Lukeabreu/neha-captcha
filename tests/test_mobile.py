@@ -4,6 +4,7 @@ import hashlib
 import ipaddress
 import json
 import logging
+import threading
 import stat
 import sys
 
@@ -891,9 +892,13 @@ def test_a_phone_asks_for_a_test_alert_on_its_own_topic(tmp_path, monkeypatch):
     store = PairedDevices(tmp_path / "paired_devices.json")
     tested = []
     alerts_on = [False]
+    reaches_the_server = [True]
 
-    def on_push_test(topic):
+    def on_push_test(topic, done):
         tested.append(topic)
+        if alerts_on[0]:
+            # The real sender answers later, from its own thread.
+            threading.Thread(target=done, args=(reaches_the_server[0],)).start()
         return alerts_on[0]
 
     server = MobileServer(
@@ -915,7 +920,10 @@ def test_a_phone_asks_for_a_test_alert_on_its_own_topic(tmp_path, monkeypatch):
             alerts_on[0] = True
             await ws.send(json.dumps({"type": "push_test"}))
             assert json.loads(await ws.recv()) == {"type": "result", "status": "sent"}
-            assert tested == [topic, topic]
+            reaches_the_server[0] = False
+            await ws.send(json.dumps({"type": "push_test"}))
+            assert json.loads(await ws.recv()) == {"type": "result", "status": "push_failed"}
+            assert tested == [topic, topic, topic]
 
     try:
         asyncio.run(exercise())

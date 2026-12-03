@@ -116,7 +116,7 @@ def push_server(request):
 
 
 def send(server_url, topics, expires_at_ms=None, log=None):
-    send_ntfy(
+    return send_ntfy(
         server=server_url,
         topics=topics,
         title="Captcha appeared",
@@ -210,3 +210,69 @@ def test_a_test_alert_goes_to_that_one_phone_only_while_alerts_are_on(tmp_path):
     notifier.close()
     assert len(calls) == 1 and calls[0]["topics"] == [topic]
     assert calls[0]["title"] == "Test alert" and "TEST-PC" in calls[0]["message"]
+
+
+def test_sending_says_how_many_alerts_the_server_took(push_server):
+    assert send(push_server.url, PHONES) == 2
+
+
+@pytest.mark.parametrize("push_server", [(429,)], indirect=True)
+def test_a_refused_alert_does_not_count_and_is_not_tried_again(push_server):
+    assert send(push_server.url, PHONES[:1]) == 0
+    assert len(push_server.requests) == 1
+
+
+def test_a_network_failure_is_tried_once_more_before_giving_up(monkeypatch, caplog):
+    attempts = []
+
+    class Flaky:
+        def open(self, request, timeout):
+            attempts.append(timeout)
+            if len(attempts) == 1:
+                raise TimeoutError("timed out")
+            return _Closing()
+
+    class _Closing:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr("neha_captcha.push._OPENER", Flaky())
+    assert send("https://ntfy.example.org", PHONES[:1]) == 1 and len(attempts) == 2
+
+    class Down:
+        def open(self, request, timeout):
+            attempts.append(timeout)
+            raise TimeoutError("timed out")
+
+    attempts.clear()
+    monkeypatch.setattr("neha_captcha.push._OPENER", Down())
+    with caplog.at_level(logging.WARNING, "test-push"):
+        assert send("https://ntfy.example.org", PHONES[:1]) == 0
+    assert len(attempts) == 2 and "after 2 tries: TimeoutError" in caplog.text
+
+
+def test_a_test_alert_reports_whether_the_server_took_it(tmp_path):
+    store, topic = paired_store(tmp_path)
+    outcomes = []
+    reported = threading.Event()
+
+    def done(delivered):
+        outcomes.append(delivered)
+        reported.set()
+
+    for taken, raises in ((1, False), (0, False), (0, True)):
+        def sender(taken=taken, raises=raises, **kwargs):
+            if raises:
+                raise RuntimeError("boom")
+            return taken
+
+        notifier = PushNotifier(store, send=sender, log=logging.getLogger("test-push"))
+        notifier.configure(True, "https://ntfy.example.org")
+        reported.clear()
+        assert notifier.test(topic, done) is True
+        assert reported.wait(2)
+        notifier.close()
+    assert outcomes == [True, False, False]

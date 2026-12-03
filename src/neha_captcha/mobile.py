@@ -222,8 +222,9 @@ class MobileServer:
     `on_command(command, reply)` is called on the asyncio thread with a validated
     command whose switch check passed; it must enqueue the command on the Tk
     action queue and eventually call `reply(status)` from there. `on_macro(reply)`
-    is the same for a request to press the macro pause key. `on_push_test(topic)`
-    queues a test alert to one phone and says whether remote alerts are on.
+    is the same for a request to press the macro pause key. `on_push_test(topic, done)`
+    queues a test alert to one phone and says whether remote alerts are on; it calls
+    `done(delivered)` from any thread once the push server took the alert or did not.
     """
 
     def __init__(
@@ -237,7 +238,7 @@ class MobileServer:
         clock: Callable[[], float] = time.time,
         on_appeared: Callable[[int, int], None] | None = None,
         on_macro: Callable[[Callable[[str], None]], None] | None = None,
-        on_push_test: Callable[[str], bool] | None = None,
+        on_push_test: Callable[[str, Callable[[bool], None]], bool] | None = None,
         pointer: Callable[[], tuple[int, int] | None] | None = None,
     ) -> None:
         self._store = store
@@ -673,8 +674,15 @@ class MobileServer:
                 return
             if isinstance(value, dict) and value.get("type") == "push_test":
                 topic = self._store.push_topic(client.device_id)
-                queued = topic is not None and self._on_push_test is not None and self._on_push_test(topic)
-                self._queue(client, {"type": "result", "status": "sent" if queued else "push_off"})
+                queued = (
+                    topic is not None
+                    and self._on_push_test is not None
+                    and self._on_push_test(
+                        topic, lambda delivered: self._reply(client, "sent" if delivered else "push_failed")
+                    )
+                )
+                if not queued:
+                    self._queue(client, {"type": "result", "status": "push_off"})
                 return
             command = parse_command(raw)
         except (UnicodeDecodeError, ValueError, TypeError, json.JSONDecodeError):
