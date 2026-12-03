@@ -120,7 +120,10 @@ jobs:
           if (-not (Test-Path "$root\installed.flag")) { throw "installed marker is missing" }
           $p = Start-Process "$root\neha-captcha.exe" -ArgumentList '--selfcheck' -Wait -PassThru
           if (Test-Path "$root\neha-captcha.log") { Get-Content "$root\neha-captcha.log" }
+          if (Test-Path "$root\viiper.log") { Get-Content "$root\viiper.log" }
           if ($p.ExitCode -ne 0) { throw "installed exe self-check exited with $($p.ExitCode)" }
+          $appLog = Get-Content "$root\neha-captcha.log" -Raw
+          if (-not $appLog.Contains("input backend: VIIPER virtual USB HID")) { throw "installed exe did not select the VIIPER backend" }
           $p = Start-Process "$root\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "uninstaller exited with $($p.ExitCode)" }
           if (Test-Path "$root\neha-captcha.exe") { throw "uninstaller left the app exe behind" }
