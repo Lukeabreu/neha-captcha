@@ -1,0 +1,288 @@
+import json
+import logging
+
+import pytest
+
+from neha_captcha.viiper import ViiperClient, ViiperInput
+
+
+class FakeClient:
+    def __init__(self):
+        self.keyboard = []
+        self.mouse = []
+        self.closed = False
+        self.fallback = None
+
+    def send_keyboard(self, modifiers, keys):
+        self.keyboard.append((modifiers, keys))
+
+    def send_mouse(self, buttons, dx=0, dy=0):
+        self.mouse.append((buttons, dx, dy))
+        if self.fallback is not None:
+            x, y = self.fallback.cursor
+            self.fallback.cursor = x + dx, y + dy
+
+    def close(self):
+        self.closed = True
+
+
+class FakeFallback:
+    def __init__(self, cursor=(0, 0), caps_lock=False):
+        self.cursor = cursor
+        self._caps_lock = caps_lock
+        self.unicode = []
+
+    def cursor_pos(self):
+        return self.cursor
+
+    def set_cursor_pos(self, x, y):
+        self.cursor = x, y
+
+    def caps_lock(self):
+        return self._caps_lock
+
+    def type_unicode(self, text):
+        self.unicode.append(text)
+
+
+def make_input(delay=0, caps_lock=False):
+    client = FakeClient()
+    fallback = FakeFallback(caps_lock=caps_lock)
+    client.fallback = fallback
+    return ViiperInput(client, fallback, delay), client, fallback
+
+
+def test_key_combo_uses_hid_usages_and_releases_everything():
+    inputs, client, _ = make_input()
+    inputs.key_combo("ctrl", "alt", "g")
+    assert client.keyboard == [(0x05, (0x0A,)), (0, ())]
+
+
+def test_function_and_lock_keys_have_hid_usages():
+    inputs, client, _ = make_input()
+    inputs.key_combo("f13")
+    inputs.key_combo("scrolllock")
+    assert client.keyboard == [(0, (0x68,)), (0, ()), (0, (0x47,)), (0, ())]
+
+
+def test_scancode_typing_maps_ascii_and_shift_to_hid():
+    inputs, client, _ = make_input()
+    inputs.type_scancode("aA!?")
+    assert client.keyboard == [
+        (0, (0x04,)), (0, ()),
+        (0x02, (0x04,)), (0, ()),
+        (0x02, (0x1E,)), (0, ()),
+        (0x02, (0x38,)), (0, ()),
+    ]
+
+
+def test_scancode_typing_respects_caps_lock():
+    inputs, client, _ = make_input(caps_lock=True)
+    inputs.type_scancode("aA")
+    assert client.keyboard[0] == (0x02, (0x04,))
+    assert client.keyboard[2] == (0, (0x04,))
+
+
+def test_non_hid_text_uses_the_existing_unicode_backend():
+    inputs, client, fallback = make_input()
+    inputs.type_scancode("ç")
+    assert fallback.unicode == ["ç"] and client.keyboard == []
+
+
+def test_click_positions_the_pointer_and_uses_hid_buttons():
+    inputs, client, fallback = make_input()
+    inputs.click(100, 200)
+    assert fallback.cursor == (100, 200)
+    assert client.mouse == [(1, 0, 0), (0, 0, 0)]
+
+
+def test_drag_uses_relative_hid_motion_and_releases_at_the_target():
+    inputs, client, fallback = make_input()
+    inputs.mouse_down(10, 20)
+    inputs.mouse_move(15, 28)
+    inputs.mouse_up(21, 30)
+    assert fallback.cursor == (21, 30)
+    assert client.mouse == [
+        (1, 0, 0),
+        (1, 5, 8),
+        (1, 6, 2),
+        (0, 0, 0),
+    ]
+
+
+def test_close_releases_keyboard_and_mouse_and_closes_the_client():
+    inputs, client, _ = make_input()
+    inputs.mouse_down(10, 20)
+    inputs.close()
+    assert client.keyboard[-1] == (0, ())
+    assert client.mouse[-1] == (0, 0, 0)
+    assert client.closed
+
+
+class FakeSocket:
+    def __init__(self, response=b""):
+        self.response = response
+        self.sent = []
+        self.closed = False
+        self.timeout = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+
+    def sendall(self, data):
+        self.sent.append(data)
+
+    def recv(self, size):
+        response, self.response = self.response, b""
+        return response
+
+    def settimeout(self, timeout):
+        self.timeout = timeout
+
+    def close(self):
+        self.closed = True
+
+
+def client_with_socket(tmp_path, connection):
+    return ViiperClient(
+        tmp_path / "viiper.exe",
+        tmp_path,
+        logging.getLogger("test"),
+        socket_factory=lambda address, timeout: connection,
+        which=lambda name: "usbip.exe",
+    )
+
+
+def test_management_requests_are_null_terminated_json(tmp_path):
+    connection = FakeSocket(b'{"busId":7}\n')
+    client = client_with_socket(tmp_path, connection)
+    assert client._request("bus/create") == {"busId": 7}
+    assert connection.sent == [b"bus/create\0"]
+
+
+def test_management_errors_name_the_server_problem(tmp_path):
+    problem = {"status": 409, "title": "Conflict", "detail": "busy"}
+    client = client_with_socket(tmp_path, FakeSocket(json.dumps(problem).encode()))
+    with pytest.raises(OSError, match="busy"):
+        client._request("bus/create")
+
+
+def test_device_stream_uses_the_returned_device_id(tmp_path, monkeypatch):
+    stream = FakeSocket()
+    client = client_with_socket(tmp_path, stream)
+    client._bus = 7
+    monkeypatch.setattr(client, "_request", lambda path: {"devId": "2"})
+    assert client._add_device("keyboard") is stream
+    assert stream.sent == [b"bus/7/2\0"] and stream.timeout is None
+
+
+def test_keyboard_and_mouse_wire_packets(tmp_path):
+    connection = FakeSocket()
+    client = client_with_socket(tmp_path, connection)
+    client._keyboard = connection
+    client._mouse = connection
+    client.send_keyboard(0x05, (0x04, 0x0A))
+    client.send_mouse(1, -5, 8)
+    assert connection.sent == [b"\x05\x02\x04\x0a", b"\x01\xfb\xff\x08\x00\x00\x00\x00\x00"]
+
+
+def test_start_requires_the_usbip_driver_tool(tmp_path):
+    client = ViiperClient(
+        tmp_path / "viiper.exe", tmp_path, logging.getLogger("test"), which=lambda name: None
+    )
+    with pytest.raises(OSError, match="usbip-win2"):
+        client.start()
+
+
+def test_a_failed_combo_still_releases_the_virtual_keyboard():
+    class FailOnce(FakeClient):
+        def send_keyboard(self, modifiers, keys):
+            super().send_keyboard(modifiers, keys)
+            if len(self.keyboard) == 1:
+                raise OSError("disconnected")
+
+    client = FailOnce()
+    inputs = ViiperInput(client, FakeFallback(), 0)
+    with pytest.raises(OSError, match="disconnected"):
+        inputs.key_combo("ctrl", "v")
+    assert client.keyboard == [(0x01, (0x19,)), (0, ())]
+
+
+class FakeProcess:
+    def __init__(self):
+        self.returncode = None
+        self.terminated = False
+        self.killed = False
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self):
+        self.terminated = True
+
+    def wait(self, timeout):
+        self.returncode = 0
+        return 0
+
+    def kill(self):
+        self.killed = True
+
+
+def test_missing_server_starts_the_bundled_loopback_server(tmp_path, monkeypatch):
+    executable = tmp_path / "viiper.exe"
+    executable.write_bytes(b"server")
+    process = FakeProcess()
+    commands = []
+    client = ViiperClient(
+        executable,
+        tmp_path,
+        logging.getLogger("test"),
+        process_factory=lambda *args, **kwargs: commands.append((args, kwargs)) or process,
+        which=lambda name: "usbip.exe",
+    )
+    calls = iter([OSError("offline"), {"server": "VIIPER"}])
+
+    def request(path):
+        result = next(calls)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(client, "_request", request)
+    client._ensure_server()
+    command = commands[0][0][0]
+    assert command[:2] == [str(executable), "server"]
+    assert "--api.addr=127.0.0.1:3242" in command and "--usb.addr=127.0.0.1:3241" in command
+    assert "--no-tray" in command
+    client.close()
+    assert process.terminated and process.returncode == 0
+
+
+def test_close_removes_only_the_client_bus_and_its_owned_process(tmp_path, monkeypatch):
+    process = FakeProcess()
+    client = ViiperClient(
+        tmp_path / "viiper.exe", tmp_path, logging.getLogger("test"), which=lambda name: "usbip.exe"
+    )
+    client._process = process
+    client._bus = 4
+    client._keyboard = FakeSocket()
+    requests = []
+    monkeypatch.setattr(client, "_request", lambda path: requests.append(path) or {})
+    client.close()
+    assert requests == ["bus/remove 4"] and client._bus is None
+    assert process.terminated and not process.killed
+
+
+def test_a_failed_server_start_is_cleaned_up(tmp_path, monkeypatch):
+    process = FakeProcess()
+    client = ViiperClient(
+        tmp_path / "viiper.exe", tmp_path, logging.getLogger("test"), which=lambda name: "usbip.exe"
+    )
+    client._process = process
+    monkeypatch.setattr(client, "_ensure_server", lambda: (_ for _ in ()).throw(OSError("offline")))
+    with pytest.raises(OSError, match="offline"):
+        client.start()
+    assert process.terminated and client._process is None

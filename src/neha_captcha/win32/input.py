@@ -141,8 +141,11 @@ class Input:
         finally:
             self._release(held)
 
+    def caps_lock(self) -> bool:
+        return bool(user32.GetKeyState(VK_CAPITAL) & 1)
+
     def type_scancode(self, text: str) -> None:
-        caps_lock = bool(user32.GetKeyState(VK_CAPITAL) & 1)
+        caps_lock = self.caps_lock()
         for character in text:
             mapped = scancode_for(character)
             if mapped is None:
