@@ -273,7 +273,39 @@ def test_version_is_the_same_everywhere():
     import neha_captcha
 
     project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
-    assert project["version"] == neha_captcha.__version__ == "0.5.3"
+    assert project["version"] == neha_captcha.__version__ == "0.6.0"
+
+
+def test_only_an_installed_public_copy_can_run_the_updater(tmp_path):
+    app = App.__new__(App)
+    app.base = tmp_path
+    app.cfg = Config()
+    assert app._can_install_update() is False
+    (tmp_path / "installed.flag").touch()
+    assert app._can_install_update() is True
+    app.cfg = Config(github_token="private")
+    assert app._can_install_update() is False
+
+
+def test_the_downloaded_installer_is_started_and_the_app_closes(tmp_path, monkeypatch):
+    from neha_captcha.update import Release
+
+    class Root:
+        stopped = False
+
+        def quit(self):
+            self.stopped = True
+
+    started = []
+    monkeypatch.setattr("neha_captcha.app.subprocess.Popen", lambda args: started.append(args))
+    app = App.__new__(App)
+    app.log = logging.getLogger("t")
+    app.root = Root()
+    app._newer = Release("v9.0.0", "u")
+    path = tmp_path / "neha-captcha-setup.exe"
+    app._install_update(path)
+    assert started == [[str(path), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]]
+    assert app.root.stopped is True
 
 
 def test_check_update_now_logs_a_newer_release(tmp_path):

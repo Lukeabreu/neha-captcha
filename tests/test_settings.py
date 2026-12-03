@@ -92,7 +92,7 @@ def test_the_token_is_masked(tk_root):
 
 def test_the_window_uses_the_theme(tk_root):
     window, _ = open_settings(tk_root)
-    assert window.window.cget("bg") == theme.PANEL and window.save_button.cget("bg") == theme.BRAND
+    assert window.window.cget("bg") == theme.BG and window.save_button.cget("bg") == theme.BRAND
 
 
 def _buttons(window):
@@ -120,3 +120,40 @@ def test_pair_button_calls_the_callback_without_saving(tk_root):
 def test_no_pair_button_without_a_callback(tk_root):
     window, _ = open_settings(tk_root)
     assert all("pair" not in b.cget("text").lower() for b in _buttons(window))
+
+
+def test_sidebar_switches_pages_and_marks_the_active_item(tk_root):
+    window, _ = open_settings(tk_root)
+    window.show_page("updates")
+    tk_root.update()
+    assert window.current_page == "updates" and window.nav["updates"].active is True
+    assert window.nav["general"].active is False
+    assert window.pages["updates"].winfo_ismapped() and not window.pages["general"].winfo_ismapped()
+
+
+def test_logs_page_reads_the_real_log(tk_root, tmp_path):
+    path = tmp_path / "neha-captcha.log"
+    path.write_text("first line\nselfcheck ok\n")
+    window = SettingsWindow(tk_root, Config(), lambda cfg: None, log_path=path)
+    window.show_page("logs")
+    tk_root.update()
+    assert "selfcheck ok" in window.log_text.get("1.0", "end")
+
+
+def test_switch_control_updates_the_existing_boolean_variable(tk_root):
+    from neha_captcha.settings import Switch
+
+    window, saved = open_settings(tk_root)
+    assert window.vars["debug"].get() is False
+
+    def find_switch(widget):
+        if isinstance(widget, Switch):
+            return widget
+        for child in widget.winfo_children():
+            found = find_switch(child)
+            if found is not None:
+                return found
+
+    find_switch(window.pages["logs"].content).toggle()
+    window.save()
+    assert saved[0].debug is True

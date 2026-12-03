@@ -47,15 +47,21 @@ jobs:
             settings-preview.png
           if-no-files-found: error
 
-      - name: Download the VIIPER server
+      - name: Download the VIIPER server and usbip-win2 driver
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force vendor | Out-Null
           Invoke-WebRequest -Uri "https://github.com/Alia5/VIIPER/releases/download/v0.9.0/viiper-windows-amd64.exe" -OutFile "vendor/viiper.exe"
           Invoke-WebRequest -Uri "https://raw.githubusercontent.com/Alia5/VIIPER/v0.9.0/LICENSE.txt" -OutFile "vendor/VIIPER-LICENSE.txt"
+          Invoke-WebRequest -Uri "https://github.com/vadimgrn/usbip-win2/releases/download/v.0.9.8.1/USBip-0.9.8.1-x64.exe" -OutFile "vendor/USBip-0.9.8.1-x64.exe"
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/vadimgrn/usbip-win2/v.0.9.8.1/LICENSE.txt" -OutFile "vendor/USBIP-LICENSE.txt"
           $hash = (Get-FileHash vendor/viiper.exe -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($hash -ne "142c144f6abee8b8a5f6a1abbc7018683444de71d2e45102cde6aaab9b2223e6") {
             throw "VIIPER checksum mismatch: $hash"
+          }
+          $hash = (Get-FileHash vendor/USBip-0.9.8.1-x64.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne "38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a") {
+            throw "usbip-win2 checksum mismatch: $hash"
           }
 
       - name: Build exe
@@ -92,11 +98,33 @@ jobs:
           Remove-Item dist\neha-captcha.log, dist\config.toml -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0) { exit 1 }
 
-      - name: Name the exe after its version
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+
+      - name: Build the installer and name the portable exe
         shell: pwsh
         run: |
           $version = python -c "import sys; sys.path.insert(0, 'src'); import neha_captcha; print(neha_captcha.__version__)"
-          Move-Item dist\neha-captcha.exe "dist\neha-captcha-$version.exe"
+          Copy-Item dist\neha-captcha.exe "dist\neha-captcha-$version.exe"
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$version" installer\setup.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Install, self-check and uninstall
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:TEMP "neha-captcha-install-test"
+          Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
+          $args = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOAUTORUN=1', "/DIR=`"$root`"")
+          $p = Start-Process dist\neha-captcha-setup.exe -ArgumentList $args -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exited with $($p.ExitCode)" }
+          if (-not (Test-Path "$root\installed.flag")) { throw "installed marker is missing" }
+          $p = Start-Process "$root\neha-captcha.exe" -ArgumentList '--selfcheck' -Wait -PassThru
+          if (Test-Path "$root\neha-captcha.log") { Get-Content "$root\neha-captcha.log" }
+          if ($p.ExitCode -ne 0) { throw "installed exe self-check exited with $($p.ExitCode)" }
+          $p = Start-Process "$root\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "uninstaller exited with $($p.ExitCode)" }
+          if (Test-Path "$root\neha-captcha.exe") { throw "uninstaller left the app exe behind" }
+          Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
 
       - uses: actions/upload-artifact@v7
         with:

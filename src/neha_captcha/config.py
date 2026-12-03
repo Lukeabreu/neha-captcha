@@ -111,7 +111,8 @@ _DOCS = (
     (
         "update_check",
         "Look for a newer release on GitHub (20 seconds after start, then every six\n"
-        "hours). Nothing is downloaded: the panel and the tray menu link to it.",
+        "hours). An installed copy downloads and runs its installer when you choose the\n"
+        "update; a portable exe or private repository opens the release page instead.",
     ),
     ("update_repo", "Where releases are published, as owner/name."),
     (

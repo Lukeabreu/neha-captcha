@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 
 import pytest
 
@@ -197,6 +198,17 @@ def test_start_requires_the_usbip_driver_tool(tmp_path):
         client.start()
 
 
+def test_the_standard_usbip_install_location_is_used_without_a_global_path(tmp_path, monkeypatch):
+    monkeypatch.setenv("ProgramFiles", str(tmp_path))
+    executable = tmp_path / "USBip" / "usbip.exe"
+    executable.parent.mkdir()
+    executable.write_bytes(b"usbip")
+    client = ViiperClient(
+        tmp_path / "viiper.exe", tmp_path, logging.getLogger("test"), which=lambda name: None
+    )
+    assert client._find_usbip() == str(executable)
+
+
 def test_a_failed_combo_still_releases_the_virtual_keyboard():
     class FailOnce(FakeClient):
         def send_keyboard(self, modifiers, keys):
@@ -234,6 +246,9 @@ class FakeProcess:
 def test_missing_server_starts_the_bundled_loopback_server(tmp_path, monkeypatch):
     executable = tmp_path / "viiper.exe"
     executable.write_bytes(b"server")
+    usbip = tmp_path / "USBip" / "usbip.exe"
+    usbip.parent.mkdir()
+    usbip.write_bytes(b"usbip")
     process = FakeProcess()
     commands = []
     client = ViiperClient(
@@ -241,8 +256,9 @@ def test_missing_server_starts_the_bundled_loopback_server(tmp_path, monkeypatch
         tmp_path,
         logging.getLogger("test"),
         process_factory=lambda *args, **kwargs: commands.append((args, kwargs)) or process,
-        which=lambda name: "usbip.exe",
+        which=lambda name: None,
     )
+    client._usbip = str(usbip)
     calls = iter([OSError("offline"), {"server": "VIIPER"}])
 
     def request(path):
@@ -257,6 +273,7 @@ def test_missing_server_starts_the_bundled_loopback_server(tmp_path, monkeypatch
     assert command[:2] == [str(executable), "server"]
     assert "--api.addr=127.0.0.1:3242" in command and "--usb.addr=127.0.0.1:3241" in command
     assert "--no-tray" in command
+    assert commands[0][1]["env"]["PATH"].startswith(str(usbip.parent) + os.pathsep)
     client.close()
     assert process.terminated and process.returncode == 0
 

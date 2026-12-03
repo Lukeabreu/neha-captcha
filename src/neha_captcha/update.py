@@ -6,11 +6,13 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 API = "https://api.github.com/repos/{repo}/releases/latest"
 RELEASES_PAGE = "https://github.com/{repo}/releases/latest"
 RELEASE_PAGE = "https://github.com/{repo}/releases/tag/{tag}"
 USER_AGENT = "neha-captcha"
+INSTALLER_ASSET = "neha-captcha-setup.exe"
 FIRST_CHECK_S = 20
 CHECK_EVERY_S = 6 * 60 * 60
 _REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
@@ -143,6 +145,46 @@ def check_for_update(
 ) -> Release | None:
     release = fetch(repo, token)
     return release if is_newer(release.version, current) else None
+
+
+def download_installer(
+    repo: str,
+    release: Release,
+    directory: Path,
+    opener=urllib.request.urlopen,
+    timeout: float = 120,
+) -> Path:
+    """Downloads the installer attached to a public GitHub release, without executing it."""
+    if not _REPO.fullmatch(repo) or any(part in (".", "..") for part in repo.split("/")):
+        raise UpdateError(f"update_repo '{repo}' is not in the form owner/name")
+    if parse_version(release.version) is None:
+        raise UpdateError(f"release tag '{release.version}' is not a version")
+    tag = urllib.parse.quote(release.version, safe="")
+    url = f"https://github.com/{repo}/releases/download/{tag}/{INSTALLER_ASSET}"
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/octet-stream"})
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / INSTALLER_ASSET
+    temporary = target.with_name(target.name + ".part")
+    try:
+        with opener(request, timeout=timeout) as response:
+            status = getattr(response, "status", 200)
+            if status != 200:
+                raise UpdateError(f"GitHub answered HTTP {status} for the installer")
+            with temporary.open("wb") as output:
+                first = response.read(64 * 1024)
+                if not first.startswith(b"MZ"):
+                    raise UpdateError("the downloaded installer is not a Windows executable")
+                output.write(first)
+                while chunk := response.read(1024 * 1024):
+                    output.write(chunk)
+        temporary.replace(target)
+        return target
+    except UpdateError:
+        temporary.unlink(missing_ok=True)
+        raise
+    except (OSError, ValueError) as error:
+        temporary.unlink(missing_ok=True)
+        raise UpdateError(f"the installer could not be downloaded: {error}") from error
 
 
 def poll_updates(

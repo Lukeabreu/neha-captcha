@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 import shutil
 import socket
 import struct
@@ -73,6 +74,7 @@ class ViiperClient:
         self._popen = process_factory
         self._which = which
         self._process = None
+        self._usbip: str | None = None
         self._bus: int | None = None
         self._keyboard = None
         self._mouse = None
@@ -80,8 +82,9 @@ class ViiperClient:
     def start(self) -> None:
         if self._bus is not None:
             return
-        if self._which("usbip.exe") is None and self._which("usbip") is None:
-            raise OSError("usbip-win2 is not installed or usbip.exe is not on PATH")
+        self._usbip = self._find_usbip()
+        if self._usbip is None:
+            raise OSError("usbip-win2 is not installed; run neha-captcha-setup.exe to install its driver")
         try:
             self._ensure_server()
             response = self._request("bus/create")
@@ -91,6 +94,14 @@ class ViiperClient:
         except Exception:
             self.close()
             raise
+
+    def _find_usbip(self) -> str | None:
+        found = self._which("usbip.exe") or self._which("usbip")
+        if found is not None:
+            return found
+        program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
+        installed = Path(program_files) / "USBip" / "usbip.exe"
+        return str(installed) if installed.is_file() else None
 
     def _ensure_server(self) -> None:
         try:
@@ -108,12 +119,16 @@ class ViiperClient:
             "--no-tray",
             f"--log.file={self.workdir / 'viiper.log'}",
         ]
+        environment = os.environ.copy()
+        if self._usbip is not None and Path(self._usbip).is_absolute():
+            environment["PATH"] = str(Path(self._usbip).parent) + os.pathsep + environment.get("PATH", "")
         self._process = self._popen(
             command,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            env=environment,
         )
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:

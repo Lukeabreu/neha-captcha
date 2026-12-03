@@ -12,7 +12,7 @@
 <p align="center">
   <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6?logo=windows&logoColor=white">
   <img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white">
-  <img alt="Single exe" src="https://img.shields.io/badge/ships%20as-one%20.exe-8b7bff">
+  <img alt="Installer and portable exe" src="https://img.shields.io/badge/ships%20as-installer%20%2B%20portable%20exe-8b7bff">
 </p>
 
 
@@ -53,8 +53,8 @@ panel never types or clicks in another program.
 You always solve the captcha yourself. The app never reads, recognises or guesses the text: there
 is no OCR, no model and no solving service in it. It notifies and relays, nothing else.
 
-Shipped as a single `neha-captcha-<version>.exe`, with the separate VIIPER server embedded and
-started only for virtual HID input. Windows only.
+Shipped as `neha-captcha-setup.exe` (installer) and `neha-captcha-<version>.exe` (portable), with
+the separate VIIPER server embedded and started only for virtual HID input. Windows only.
 
 ## Features
 
@@ -76,7 +76,8 @@ started only for virtual HID input. Windows only.
 - **Refuses rather than misfires.** Nothing is clicked or typed unless the dialog's own window is
   in front at the input point and the dialog was seen on the latest check.
 - **Profiles are data.** Add a dialog by dropping a folder next to the exe; no rebuild.
-- **Update check.** Tells you when a newer release exists and links to it.
+- **Installer and updates.** Start-menu shortcut, uninstaller and one-click updates for installed copies;
+  the portable exe keeps update notifications without installing anything.
 
 ## How it works
 
@@ -98,10 +99,12 @@ started only for virtual HID input. Windows only.
 
 ## Quick start
 
-1. Download `neha-captcha-<version>.exe` from the [latest release](https://github.com/Lukeabreu/neha-captcha/releases/latest)
-   and put it in a folder of its own (it writes its config and log next to itself). The file name
-   carries the version, so a newer exe sits beside the old one and reads the same `config.toml`.
-2. Run it. An icon appears in the tray; a `config.toml` with every setting and its default is
+1. Download `neha-captcha-setup.exe` from the [latest release](https://github.com/Lukeabreu/neha-captcha/releases/latest)
+   and run it. The installer uses `%LOCALAPPDATA%\Programs\Neha Captcha` by default, adds a Start
+   Menu shortcut and offers an optional desktop shortcut. It also installs the signed usbip-win2
+   driver; Windows asks for administrator rights for that step. Alternatively, put the portable
+   `neha-captcha-<version>.exe` in a folder of its own and run it.
+2. Start the app. An icon appears in the tray; a `config.toml` with every setting and its default is
    written on first start.
 3. Run the program that shows the dialog in **windowed or borderless** mode.
 4. When the dialog appears: choose **Go to window** in the panel and solve it in the game.
@@ -113,11 +116,17 @@ Many games run as administrator, and Windows drops answers, clicks and keys sent
 from an ordinary one. Run from source, it has only the rights it was started with, and the panel
 or the phone says so when that is not enough.
 
-Optional browser/phone interaction prefers a virtual USB keyboard and mouse. To enable that backend,
-install [usbip-win2](https://github.com/vadimgrn/usbip-win2) once and make sure `usbip.exe` is on
-`PATH`. The release bundles [VIIPER 0.9.0](https://github.com/Alia5/VIIPER/releases/tag/v0.9.0),
-which the app starts on loopback only. Without the driver/tool, the app logs the reason and keeps
-using its existing `SendInput` backend.
+Optional browser/phone interaction prefers a virtual USB keyboard and mouse. The setup includes
+[usbip-win2 0.9.8.1](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1), installing only
+its client and signed drivers (no GUI, SDK or debug symbols), and bundles
+[VIIPER 0.9.0](https://github.com/Alia5/VIIPER/releases/tag/v0.9.0), which the app starts on loopback
+only. An existing current USBip installation is reused. The app finds `usbip.exe` either on `PATH` or
+in `Program Files\USBip`; no global `PATH` change is needed. Without the driver, it logs the reason
+and keeps using its existing `SendInput` backend. The portable exe does not install drivers.
+
+**USB devices on USB 3.0 hubs restart briefly while usbip-win2 is being installed.** Finish critical
+file transfers, calls or recordings first. Uninstalling Neha Captcha does not remove the shared USBip
+driver; remove **USBip** separately in Windows Settings if it is no longer needed.
 
 ## The panel
 
@@ -307,13 +316,14 @@ button), `enter`, or `none`.
 ## Settings
 
 <p align="center">
-  <img src="docs/settings.png" alt="The settings window" width="718">
+  <img src="docs/settings.png" alt="The settings window" width="1000">
 </p>
 
-Tray icon › **Settings** (or a double-click on the icon) opens a window with every setting.
-**Save** checks the values, writes `config.toml` and applies them at once: the panel, the
-watcher and the hotkey are rebuilt without restarting the app. A value that is not acceptable is
-named at the bottom of the window and nothing is saved until it is fixed.
+Tray icon › **Settings** (or a double-click on the icon) opens the desktop settings. The sidebar
+organises General, Detection, Phone, Input, Updates, Logs and About; Logs can also copy or open the
+real desktop log. **Save changes** checks the values, writes `config.toml` and applies them at once:
+the panel, watcher and hotkey are rebuilt without restarting the app. An unacceptable value is named
+in the notice bar and nothing is saved until it is fixed.
 
 ## Configuration
 
@@ -383,8 +393,13 @@ Making a profile:
 
 Twenty seconds after it starts, and every six hours, the app asks GitHub for the newest release
 of `update_repo`. When there is a newer one, a tray notification appears, the tray menu gains a
-**Get vX.Y.Z** item and the panel footer shows a link. Nothing is downloaded or installed for
-you: the link opens the release page, and you replace the exe yourself.
+**Get vX.Y.Z** item and the panel footer shows an update link.
+
+In a copy installed by `neha-captcha-setup.exe`, choosing that update downloads the new setup from
+the same GitHub release, runs it silently, closes the old app and lets the installer reopen the new
+version. Nothing changes until you choose the update. The installer preserves `config.toml`, logs,
+paired phones and custom profiles. The portable exe and private repositories open the release page
+instead, so you can review and download the files yourself.
 
 For a public repository no token is needed, and the check does not touch GitHub's REST API (which
 allows only 60 anonymous requests an hour per IP address and fails on shared networks): the
@@ -482,6 +497,7 @@ The app writes these files next to the exe:
 | `paired_devices.json` | Stable PC ID, SHA-256 hashes of auth tokens, and each phone's alert topic; owner-only file, never logged |
 | `profiles/` | Your own profiles (optional) |
 | `debug/` | Last frame per profile and pictures of the screen from the last five times a dialog was lost, only with `debug = true` |
+| `installed.flag` | Written by the installer to enable one-click updates; portable exes do not have it |
 
 ## Project layout
 
@@ -502,12 +518,13 @@ src/neha_captcha/
   panel.py        the visual Tk panel and Go to window button
   settings.py     the settings window
   theme.py        colours and type
-  update.py       release check
+  update.py       release check and installer download
   keys.py         scan codes, hotkey parsing
   viiper.py       virtual USB HID input and the local VIIPER server
   win32/          SendInput, windows, clipboard, hotkey, sound (ctypes only)
 profiles/daeva/   the built-in profile
 web/index.html    browser client for the interactive view
+installer/        Inno Setup script and installed-copy marker
 tests/            pytest; tests/test_win32.py runs only on Windows
 ```
 
@@ -533,6 +550,8 @@ with 0 or 1; CI runs it against the built exe.
 
 1. Set the version in `pyproject.toml` and `src/neha_captcha/__init__.py`.
 2. Merge to `main`, then tag: `git tag -a v0.2.0 -m "neha-captcha v0.2.0" && git push origin v0.2.0`.
-3. The **build** workflow tests on `windows-latest`, builds the exe with PyInstaller, self-checks
-   it, and attaches it to a GitHub Release for the tag. A tag that does not match the version in
-   the code fails the build.
+3. The **build** workflow tests on `windows-latest`, downloads VIIPER and usbip-win2 with pinned
+   SHA-256 checksums, builds the exe with PyInstaller and the setup with Inno Setup, installs the
+   signed USBip driver, self-checks both the portable and installed exes, tests uninstalling, and
+   attaches both setup and portable exe to a GitHub Release for the tag. A tag that does not match
+   the version in the code fails the build.

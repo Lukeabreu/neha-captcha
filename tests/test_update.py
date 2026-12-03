@@ -8,6 +8,7 @@ from neha_captcha.update import (
     Release,
     UpdateError,
     check_for_update,
+    download_installer,
     fetch_latest,
     is_newer,
     parse_version,
@@ -248,3 +249,55 @@ def test_poll_does_nothing_when_stopped_during_the_first_wait():
     calls = []
     poll_updates(lambda: calls.append(1), calls.append, FakeStop(0), logging.getLogger("t"))
     assert calls == []
+
+
+class BinaryResponse:
+    def __init__(self, payload, status=200):
+        self.payload = payload
+        self.status = status
+        self.offset = 0
+
+    def read(self, size=-1):
+        if size < 0:
+            size = len(self.payload) - self.offset
+        chunk = self.payload[self.offset:self.offset + size]
+        self.offset += len(chunk)
+        return chunk
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        return False
+
+
+def test_installer_download_uses_the_release_asset_and_checks_the_exe(tmp_path):
+    seen = []
+
+    def opener(request, timeout):
+        seen.append((request, timeout))
+        return BinaryResponse(b"MZ" + b"setup" * 100_000)
+
+    release = Release("v0.6.0", "https://github.com/a/b/releases/tag/v0.6.0")
+    path = download_installer("a/b", release, tmp_path, opener=opener, timeout=30)
+    assert path == tmp_path / "neha-captcha-setup.exe"
+    assert path.read_bytes() == b"MZ" + b"setup" * 100_000
+    request, timeout = seen[0]
+    assert request.full_url == "https://github.com/a/b/releases/download/v0.6.0/neha-captcha-setup.exe"
+    assert timeout == 30 and not list(tmp_path.glob("*.part"))
+
+
+def test_installer_download_rejects_an_error_page_and_removes_the_partial_file(tmp_path):
+    with pytest.raises(UpdateError, match="not a Windows executable"):
+        download_installer("a/b", Release("v1.0.0", "u"), tmp_path, opener=lambda *args, **kwargs: BinaryResponse(b"<html>"))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_installer_download_rejects_a_bad_release_tag_before_the_network(tmp_path):
+    asked = []
+    with pytest.raises(UpdateError, match="not a version"):
+        download_installer(
+            "a/b", Release("../../bad", "u"), tmp_path,
+            opener=lambda *args: asked.append(args),
+        )
+    assert asked == [] and list(tmp_path.iterdir()) == []

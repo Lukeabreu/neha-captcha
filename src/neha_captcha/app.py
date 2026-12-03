@@ -4,7 +4,9 @@ import importlib
 import logging
 import os
 import queue
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -36,7 +38,7 @@ from .profiles import Profile, Rect, load_profiles
 from .push import PushNotifier
 from .relay import focus_target, relay_answer, relay_interaction, relay_keys
 from .stream import LiveStream
-from .update import Release, check_for_update, fetch_latest, is_newer, poll_updates
+from .update import Release, check_for_update, download_installer, fetch_latest, is_newer, poll_updates
 from .watcher import Watcher
 from .web import WebServer
 
@@ -115,6 +117,9 @@ class ActionPump:
         on_update=lambda release: None,
         on_settings=lambda: None,
         on_macro=lambda reply: None,
+        on_update_start=lambda release: None,
+        on_update_ready=lambda path: None,
+        on_update_error=lambda release: None,
     ) -> None:
         self._actions = actions
         # Public: saving settings rebuilds the controller and swaps it in here.
@@ -124,6 +129,9 @@ class ActionPump:
         self._on_update = on_update
         self._on_settings = on_settings
         self._on_macro = on_macro
+        self._on_update_start = on_update_start
+        self._on_update_ready = on_update_ready
+        self._on_update_error = on_update_error
 
     def process(self) -> bool:
         """False once quit was requested."""
@@ -154,6 +162,12 @@ class ActionPump:
                     self._on_settings()
                 elif kind == "macro_toggle":
                     self._on_macro(payload)
+                elif kind == "update_start":
+                    self._on_update_start(payload)
+                elif kind == "update_ready":
+                    self._on_update_ready(payload)
+                elif kind == "update_error":
+                    self._on_update_error(payload)
             except Exception:
                 self._log.exception("%s action failed", kind)
 
@@ -394,6 +408,7 @@ class App:
         # Read by the watcher thread, written on the Tk thread.
         self._panel_rect: Rect | None = None
         self._newer: Release | None = None
+        self._updating = False
         self._sound_path = resources / "assets" / "alert.wav"
         self._hotkey = None
         self._macro_paused = False
@@ -441,6 +456,9 @@ class App:
             on_update=self._update_found,
             on_settings=self.open_settings,
             on_macro=self._toggle_macro,
+            on_update_start=self._start_update,
+            on_update_ready=self._install_update,
+            on_update_error=self._update_failed,
         )
 
     def apply(self, cfg: Config) -> None:
@@ -600,7 +618,8 @@ class App:
             self.settings.lift()
             return
         self.settings = SettingsWindow(
-            self.root, self.cfg, self._settings_saved, on_window=self._win.dark_title_bar, on_pair=self.open_pairing
+            self.root, self.cfg, self._settings_saved, on_window=self._win.dark_title_bar,
+            on_pair=self.open_pairing, log_path=self.base / LOG_NAME,
         )
         self.settings.lift()
 
@@ -678,9 +697,63 @@ class App:
         except Exception:
             self.log.debug("tray notifications are not available", exc_info=True)
 
+    def _can_install_update(self) -> bool:
+        return (
+            self.cfg is not None
+            and (self.base / "installed.flag").is_file()
+            and not _update_token(self.cfg)
+        )
+
     def _show_update_notice(self) -> None:
         release = self._newer
-        self.panel.set_update(f"{release.version} available", lambda: webbrowser.open(release.url))
+        if release is None:
+            return
+        if self._updating:
+            self.panel.set_update(f"downloading {release.version}...", lambda: None)
+        elif self._can_install_update():
+            self.panel.set_update(f"install {release.version}", lambda: self._start_update(release))
+        else:
+            self.panel.set_update(f"{release.version} available", lambda: webbrowser.open(release.url))
+
+    def _start_update(self, release: Release) -> None:
+        if self._updating or self._newer != release or not self._can_install_update():
+            return
+        self._updating = True
+        self._show_update_notice()
+        threading.Thread(
+            target=self._download_update,
+            args=(release, self.cfg.update_repo),
+            name="update-download",
+            daemon=True,
+        ).start()
+
+    def _download_update(self, release: Release, repo: str) -> None:
+        try:
+            path = download_installer(repo, release, Path(tempfile.gettempdir()) / APP_NAME / "updates")
+        except Exception as error:
+            self.log.error("update download failed: %s", error)
+            self.actions.put(("update_error", release))
+        else:
+            self.actions.put(("update_ready", path))
+
+    def _install_update(self, path: Path) -> None:
+        try:
+            subprocess.Popen([
+                str(path), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
+            ])
+        except OSError as error:
+            self.log.error("update installer could not start: %s", error)
+            self._update_failed(self._newer)
+            return
+        self.log.info("update installer started; closing so it can replace the exe")
+        self.root.quit()
+
+    def _update_failed(self, release: Release | None) -> None:
+        if release is None or release != self._newer:
+            return
+        self._updating = False
+        self.panel.set_message("update could not be downloaded; use the release page")
+        self.panel.set_update(f"get {release.version}", lambda: webbrowser.open(release.url))
 
     def _publish_web_frame(self, frame_id: int | None, detection) -> None:
         if self.web.url is not None:
@@ -805,7 +878,10 @@ class App:
 
         def open_release() -> None:
             if self._newer is not None:
-                webbrowser.open(self._newer.url)
+                if self._can_install_update():
+                    self.actions.put(("update_start", self._newer))
+                else:
+                    webbrowser.open(self._newer.url)
 
         def paused() -> bool:
             return self.controller is not None and self.controller.paused
