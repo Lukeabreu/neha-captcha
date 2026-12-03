@@ -218,7 +218,7 @@ class SettingsWindow:
         self.current_page = "general"
 
         self.window = tk.Toplevel(root, bg=theme.BG)
-        self.window.title("neha-captcha")
+        self.window.title("neha-captcha settings")
         self.window.minsize(900, 620)
         self.window.protocol("WM_DELETE_WINDOW", self.cancel)
         self.window.bind("<Escape>", lambda event: self.cancel())
