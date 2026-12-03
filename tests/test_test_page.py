@@ -50,11 +50,12 @@ def test_the_game_page_puts_its_field_and_button_where_the_relay_clicks():
     placement = place(profile, match.x, match.y, match.scale)
     assert _inside(placement.input, _spot("answer"))
     assert _inside(placement.confirm, _spot("confirm"))
-    # The picture a phone gets is the dialog down to the field; the captcha image must be in it.
-    left, top, picture_width, picture_height = _spot("picture")
+    # The picture a phone gets is the whole dialog, so a tap on any of these reaches it.
     dialog = placement.dialog
-    assert dialog.x <= left and left + picture_width <= dialog.x + dialog.w
-    assert dialog.y <= top and top + picture_height <= dialog.y + dialog.h
+    for name in ("picture", "refresh", "answer", "confirm"):
+        left, top, spot_width, spot_height = _spot(name)
+        assert dialog.x <= left and left + spot_width <= dialog.x + dialog.w, name
+        assert dialog.y <= top and top + spot_height <= dialog.y + dialog.h, name
 
 
 def test_the_game_page_is_self_contained():
