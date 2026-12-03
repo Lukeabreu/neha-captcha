@@ -13,7 +13,6 @@ gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
 
 GA_ROOT = 2
 SW_RESTORE = 9
-SW_SHOWNORMAL = 1
 HWND_TOPMOST = -1
 SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE, SWP_SHOWWINDOW = 0x0001, 0x0002, 0x0010, 0x0040
 PW_RENDERFULLCONTENT = 0x00000002
@@ -109,21 +108,6 @@ def set_dpi_aware() -> None:
         ctypes.WinDLL("shcore").SetProcessDpiAwareness(2)
     except (OSError, AttributeError):
         user32.SetProcessDPIAware()
-
-
-def process_elevated() -> bool:
-    return _token_elevated(kernel32.GetCurrentProcess())
-
-
-def run_elevated(program: str, parameters: str) -> bool:
-    """Starts `program` as administrator, behind the Windows consent prompt. False when refused."""
-    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
-    shell32.ShellExecuteW.argtypes = (
-        wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_int,
-    )
-    shell32.ShellExecuteW.restype = ctypes.c_void_p
-    # Above 32 is success; anything else is an error code, 5 when the prompt is declined.
-    return (shell32.ShellExecuteW(None, "runas", program, parameters, None, SW_SHOWNORMAL) or 0) > 32
 
 
 def single_instance(name: str) -> bool:

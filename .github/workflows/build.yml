@@ -50,6 +50,7 @@ jobs:
       - name: Build exe
         run: >
           pyinstaller --noconfirm --onefile --windowed --name neha-captcha
+          --uac-admin
           --icon assets/icon.ico
           --paths src
           --add-data "profiles;profiles"
@@ -57,6 +58,9 @@ jobs:
           --add-data "web;web"
           --hidden-import pystray._win32
           run.py
+
+      - name: The exe asks Windows for administrator rights
+        run: python -c "import sys; sys.exit(0 if b'requireAdministrator' in open('dist/neha-captcha.exe', 'rb').read() else 'the exe has no requireAdministrator manifest')"
 
       - name: Self-check the built exe
         shell: pwsh

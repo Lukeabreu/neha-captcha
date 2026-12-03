@@ -113,7 +113,6 @@ TRICKY = Config(
     hotkey="ctrl+shift+f9",
     macro_hotkey="ctrl+alt+g",
     interactive_view=True,
-    run_as_admin=True,
     stream_fps=20,
     push_enabled=True,
     push_server="https://ntfy.example.org:8443",

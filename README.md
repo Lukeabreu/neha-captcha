@@ -108,8 +108,10 @@ One Python program, shipped as a single `neha-captcha.exe`. Windows only.
 
 The first start is unsigned, so Windows SmartScreen may ask for confirmation.
 
-If the other program runs as administrator, run neha-captcha as administrator too: Windows drops
-input sent from a normal process to an elevated one, and the panel will say so.
+The exe asks for administrator rights every time it starts, behind the Windows consent prompt.
+Many games run as administrator, and Windows drops answers, clicks and keys sent to such a program
+from an ordinary one. Run from source, it has only the rights it was started with, and the panel
+or the phone says so when that is not enough.
 
 ## The panel
 
@@ -318,7 +320,6 @@ with its explanations, so hand-written comments in it are not kept.
 | `hotkey` | `"ctrl+alt+c"` | Global hotkey to bring the captcha window forward |
 | `macro_hotkey` | `""` | Standard key/combo pressed by the macro pause/resume button on the panel and on paired phones |
 | `interactive_view` | `false` | Allow answers/clicks/drags from localhost and clicks/drags/live typing from paired phones; phone images/alerts work either way |
-| `run_as_admin` | `false` | Start again as administrator when started without it; needed when the game runs as administrator |
 | `stream_fps` | `12` | Pictures of the captcha sent to a connected phone each second (at most 30); `0` sends one per check |
 | `push_enabled` | `false` | Alert paired phones through ntfy when a captcha appears, also while the phone app is closed |
 | `push_server` | `"https://ntfy.sh"` | The ntfy server alerts are published to; the ntfy app on the phone must use the same one |
@@ -418,10 +419,9 @@ A minimised window cannot be captured.
 **The panel says "could not focus the window".** Windows refused to bring the other window
 forward, or something still covers the dialog's text field. Nothing was typed.
 
-**The panel or the phone says "run neha-captcha as administrator".** The other program is elevated,
-as many games are, and Windows drops input sent to it from an ordinary program. Start neha-captcha
-as administrator, or turn on **Settings › Phone › Run as administrator** (`run_as_admin`): it then
-starts itself again elevated each time, behind the Windows consent prompt.
+**The panel or the phone says "run neha-captcha as administrator".** The other program is elevated
+and this one is not. The released exe always starts elevated; this appears with an older exe or
+when running from source.
 
 **The panel says "the dialog is not on screen right now".** The dialog was not found on the
 latest check, so nothing was sent. If it is still there, press Enter again.

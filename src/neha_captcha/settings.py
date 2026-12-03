@@ -48,10 +48,6 @@ LAYOUT: tuple[tuple[tuple[str, tuple[Field, ...]], ...], ...] = (
                     "lets the localhost view and paired phones send answers, clicks and drags; "
                     "pictures and alerts reach paired phones either way",
                 ),
-                Field(
-                    "run_as_admin", "Run as administrator", "bool",
-                    "restarts elevated when started; needed when the game itself runs as administrator",
-                ),
                 Field("stream_fps", "Live picture (fps)", "int", "pictures a second to a connected phone; 0 sends one per check"),
                 Field(
                     "push_enabled", "Remote alerts", "bool",

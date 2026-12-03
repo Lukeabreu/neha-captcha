@@ -23,7 +23,6 @@ class Config:
     hotkey: str = "ctrl+alt+c"
     macro_hotkey: str = ""
     interactive_view: bool = False
-    run_as_admin: bool = False
     stream_fps: int = 12
     push_enabled: bool = False
     push_server: str = "https://ntfy.sh"
@@ -43,7 +42,7 @@ CHOICES = {
     "typing": ("scancode", "unicode"),
 }
 MINIMUMS = {"interval_ms": 50, "key_delay_ms": 0, "paste_settle_ms": 0, "sound_repeat_s": 0, "stream_fps": 0}
-_BOOLEANS = ("interactive_view", "run_as_admin", "push_enabled", "update_check", "debug")
+_BOOLEANS = ("interactive_view", "push_enabled", "update_check", "debug")
 
 # The explanation written above each key in config.toml, in file order.
 _DOCS = (
@@ -89,12 +88,6 @@ _DOCS = (
         "paired phones. Off by default; the desktop panel remains the primary interface.\n"
         "Paired phones receive captcha pictures and alerts whether this is on or off;\n"
         "pairing is always available from the Settings window.",
-    ),
-    (
-        "run_as_admin",
-        "Start again as administrator when started without it; Windows asks each time.\n"
-        "Needed for answers, clicks and keys to reach a program that itself runs as\n"
-        "administrator, as many games do: Windows drops them otherwise.",
     ),
     (
         "stream_fps",
