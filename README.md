@@ -202,6 +202,12 @@ the profile's answer field first. Only text and the Backspace, Enter, Tab and Es
 one at a time and only while a captcha is on screen: there are no modifiers or shortcuts, so a
 paired phone cannot drive the rest of the PC.
 
+While a captcha is on screen and a phone is connected, the phone gets a live picture: the dialog's
+own rectangle is read again `stream_fps` times a second (12 by default, at most 30) and sent when
+it changed, so a click or a key is seen as it lands. Nothing but that rectangle is read or sent,
+and the dialog is still looked for only once per `interval_ms`. `stream_fps = 0` goes back to one
+picture per check.
+
 A screen capture leaves the mouse pointer out, so with the switch on each picture also says where
 the PC's pointer is over the dialog (`pointer`, as fractions of it; absent when it is elsewhere),
 and the app draws it there.
@@ -311,6 +317,7 @@ with its explanations, so hand-written comments in it are not kept.
 | `hotkey` | `"ctrl+alt+c"` | Global hotkey to bring the captcha window forward |
 | `macro_hotkey` | `""` | Standard key/combo pressed by the macro pause/resume button on the panel and on paired phones |
 | `interactive_view` | `false` | Allow answers/clicks/drags from localhost and clicks/drags/live typing from paired phones; phone images/alerts work either way |
+| `stream_fps` | `12` | Pictures of the captcha sent to a connected phone each second (at most 30); `0` sends one per check |
 | `push_enabled` | `false` | Alert paired phones through ntfy when a captcha appears, also while the phone app is closed |
 | `push_server` | `"https://ntfy.sh"` | The ntfy server alerts are published to; the ntfy app on the phone must use the same one |
 | `sound_file` | `""` | A `.wav` to use instead of the built-in alert |

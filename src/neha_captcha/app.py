@@ -35,6 +35,7 @@ from .paths import app_dir, resource_dir
 from .profiles import Profile, Rect, load_profiles
 from .push import PushNotifier
 from .relay import focus_target, relay_answer, relay_interaction, relay_keys
+from .stream import LiveStream
 from .update import Release, check_for_update, fetch_latest, is_newer, poll_updates
 from .watcher import Watcher
 from .web import WebServer
@@ -187,6 +188,12 @@ class TrayKeeper:
         elif state.startswith("error") and state != self._state:
             self._log.warning("tray icon check failed: %s", state[7:])
         self._state = state
+
+
+def _capture_window(hwnd: int) -> Frame | None:
+    from .win32.windows import capture_window
+
+    return capture_window(hwnd)
 
 
 def build_watcher(
@@ -417,6 +424,12 @@ class App:
             on_push_test=self.push.test,
             pointer=lambda: self._inputs.cursor_pos() if self._inputs is not None else None,
         )
+        self.stream = LiveStream(
+            self.mobile.publish_live,
+            wanted=lambda: self.mobile.has_viewers() and self.controller is not None and not self.controller.paused,
+            capture_window=_capture_window,
+            log=self.log,
+        )
 
         self.icon = self._tray_icon()
         self._tray_keeper = TrayKeeper(self.icon, log)
@@ -580,6 +593,12 @@ class App:
         threading.Thread(target=self._watch, name="watcher", daemon=True).start()
         threading.Thread(target=self._run_tray, name="tray", daemon=True).start()
         threading.Thread(
+            target=self.stream.run,
+            args=(self._stop, lambda: self.cfg.stream_fps if self.cfg is not None else 0),
+            name="live-stream",
+            daemon=True,
+        ).start()
+        threading.Thread(
             target=poll_updates,
             args=(self._check_update, lambda release: self.actions.put(("update", release)), self._stop, self.log),
             name="updates",
@@ -647,6 +666,7 @@ class App:
                 self.log.exception("could not publish the interactive frame")
         if detection is None or frame_id is None:
             # A miss hides the local frame but must not touch the mobile session.
+            self.stream.hide()
             return
         try:
             if self._mobile_fresh:
@@ -654,6 +674,7 @@ class App:
                 self.mobile.publish_appeared(frame_id, detection)
             else:
                 self.mobile.publish_updated(frame_id, detection)
+            self.stream.show(frame_id, detection)
         except Exception:
             self.log.exception("could not publish the mobile frame")
 
@@ -662,6 +683,7 @@ class App:
             self._mobile_fresh = True
             return
         self._mobile_fresh = False
+        self.stream.hide()
         try:
             self.mobile.publish_gone()
         except Exception:

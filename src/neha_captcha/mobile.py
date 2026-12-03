@@ -22,10 +22,12 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import cv2
+import numpy as np
 from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
@@ -262,6 +264,9 @@ class MobileServer:
         self._push_server: str | None = None
         self._session_id = 0
         self._expires_at_ms = 0
+        # Pictures come from the Tk thread and from the live stream's own thread.
+        self._publishing = threading.Lock()
+        self._live_sent: tuple[np.ndarray, dict | None] | None = None
         self._session_active = False
         self._latest_state: dict = {"type": "waiting", "interactive": False}
 
@@ -333,7 +338,8 @@ class MobileServer:
         if interactive == self._interactive:
             return
         self._interactive = interactive
-        self._latest_state = {**self._latest_state, "interactive": interactive}
+        with self._publishing:
+            self._latest_state = {**self._latest_state, "interactive": interactive}
         self._broadcast({"type": "state", **self._settings()})
 
     def set_macro(self, macro: str) -> None:
@@ -353,13 +359,16 @@ class MobileServer:
     def _settings(self) -> dict:
         return {"interactive": self._interactive, "macro": self._macro, "push_server": self._push_server}
 
+    def has_viewers(self) -> bool:
+        """True while at least one paired phone is connected. Any thread."""
+        return bool(self._clients)
+
     def publish_appeared(self, frame_id: int, detection: Detection) -> None:
-        self._session_id += 1
-        self._expires_at_ms = int(self._clock() * 1000) + CAPTCHA_TTL_MS
-        self._session_active = True
-        message = self._captcha_message("appeared", frame_id, detection)
-        self._latest_state = message
-        self._broadcast(message)
+        with self._publishing:
+            self._session_id += 1
+            self._expires_at_ms = int(self._clock() * 1000) + CAPTCHA_TTL_MS
+            self._session_active = True
+            self._send_picture("appeared", frame_id, detection)
         if self._on_appeared is not None:
             try:
                 self._on_appeared(self._session_id, self._expires_at_ms)
@@ -367,22 +376,48 @@ class MobileServer:
                 self._log.exception("could not queue remote captcha alerts")
 
     def publish_updated(self, frame_id: int, detection: Detection) -> None:
-        if not self._session_active:
-            self.publish_appeared(frame_id, detection)
-            return
-        message = self._captcha_message("updated", frame_id, detection)
+        with self._publishing:
+            if self._session_active:
+                self._send_picture("updated", frame_id, detection)
+                return
+        self.publish_appeared(frame_id, detection)
+
+    def publish_live(self, frame_id: int, detection: Detection, image: np.ndarray) -> None:
+        """A fresh picture of the dialog between two checks, for the live stream's thread.
+
+        It never starts a session, and a picture that shows nothing new is not sent.
+        """
+        with self._publishing:
+            if not self._session_active:
+                return
+            pointer = self._pointer_over(detection.placement.dialog)
+            if self._live_sent is not None:
+                sent_image, sent_pointer = self._live_sent
+                if sent_pointer == pointer and np.array_equal(sent_image, image):
+                    return
+            self._send_picture("updated", frame_id, replace(detection, crop=image), pointer)
+
+    def publish_gone(self) -> None:
+        with self._publishing:
+            if not self._session_active:
+                return
+            self._session_active = False
+            self._live_sent = None
+            message = {
+                "type": "captcha", "event": "gone", "session_id": self._session_id, "interactive": self._interactive,
+            }
+            self._latest_state = {"type": "waiting", "interactive": self._interactive}
+            self._broadcast(message)
+
+    def _send_picture(self, event: str, frame_id: int, detection: Detection, pointer: dict | None = None) -> None:
+        if pointer is None:
+            pointer = self._pointer_over(detection.placement.dialog)
+        message = self._captcha_message(event, frame_id, detection, pointer)
+        self._live_sent = (detection.crop, pointer)
         self._latest_state = message
         self._broadcast(message)
 
-    def publish_gone(self) -> None:
-        if not self._session_active:
-            return
-        self._session_active = False
-        message = {"type": "captcha", "event": "gone", "session_id": self._session_id, "interactive": self._interactive}
-        self._latest_state = {"type": "waiting", "interactive": self._interactive}
-        self._broadcast(message)
-
-    def _captcha_message(self, event: str, frame_id: int, detection: Detection) -> dict:
+    def _captcha_message(self, event: str, frame_id: int, detection: Detection, pointer: dict | None) -> dict:
         ok, encoded = cv2.imencode(".jpg", detection.crop, [cv2.IMWRITE_JPEG_QUALITY, 88])
         if not ok:
             raise ValueError("could not encode the captcha frame")
@@ -399,7 +434,6 @@ class MobileServer:
             "expires_at": self._expires_at_ms,
             "image": base64.b64encode(encoded.tobytes()).decode("ascii"),
         }
-        pointer = self._pointer_over(detection.placement.dialog)
         if pointer is not None:
             message["pointer"] = pointer
         return message

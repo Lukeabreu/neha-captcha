@@ -934,32 +934,109 @@ def pointer_server(tmp_path, pointer, interactive=True):
     return server
 
 
+def picture(server, frame_id):
+    shown = detection()
+    return server._captcha_message("updated", frame_id, shown, server._pointer_over(shown.placement.dialog))
+
+
 def test_a_frame_says_where_the_pointer_is_over_the_dialog(tmp_path):
     # detection() places the dialog at (100, 200), 30 wide and 20 high.
     where = [(100, 200)]
     server = pointer_server(tmp_path, lambda: where[0])
-    assert server._captcha_message("updated", 1, detection())["pointer"] == {"x": 0.0, "y": 0.0}
+    assert picture(server, 1)["pointer"] == {"x": 0.0, "y": 0.0}
     where[0] = (129, 219)
-    assert server._captcha_message("updated", 2, detection())["pointer"] == {"x": 1.0, "y": 1.0}
+    assert picture(server, 2)["pointer"] == {"x": 1.0, "y": 1.0}
     where[0] = (115, 210)
-    pointer = server._captcha_message("updated", 3, detection())["pointer"]
+    pointer = picture(server, 3)["pointer"]
     assert pointer == {"x": pytest.approx(15 / 29, abs=1e-4), "y": pytest.approx(10 / 19, abs=1e-4)}
 
 
 @pytest.mark.parametrize("position", [(99, 205), (130, 205), (110, 199), (110, 220), None])
 def test_a_pointer_away_from_the_dialog_is_not_reported(tmp_path, position):
     server = pointer_server(tmp_path, lambda: position)
-    assert "pointer" not in server._captcha_message("updated", 1, detection())
+    assert "pointer" not in picture(server, 1)
 
 
 def test_the_pointer_is_only_reported_while_phones_may_interact(tmp_path):
     server = pointer_server(tmp_path, lambda: (110, 210), interactive=False)
-    assert "pointer" not in server._captcha_message("updated", 1, detection())
+    assert "pointer" not in picture(server, 1)
 
 
 def test_a_pointer_that_cannot_be_read_does_not_stop_the_frame(tmp_path):
     def unreadable():
         raise OSError("GetCursorPos failed")
 
-    message = pointer_server(tmp_path, unreadable)._captcha_message("updated", 1, detection())
+    message = picture(pointer_server(tmp_path, unreadable), 1)
     assert message["frame_id"] == 1 and "pointer" not in message
+
+
+# -- the live picture, sent between two checks from its own thread --
+
+
+def live_image(shade=10):
+    return np.full((20, 30, 3), shade, np.uint8)
+
+
+def test_a_live_picture_reaches_phones_as_an_update_of_the_same_frame(mobile):
+    server, _, _ = mobile
+
+    async def exercise():
+        ws, _ = await authed(server)
+        async with ws:
+            server.publish_appeared(31, detection())
+            appeared = json.loads(await ws.recv())
+            server.publish_live(31, detection(), live_image())
+            live = json.loads(await ws.recv())
+            assert (live["event"], live["frame_id"], live["session_id"]) == ("updated", 31, appeared["session_id"])
+            assert live["expires_at"] == appeared["expires_at"] and live["image"] != appeared["image"]
+
+    asyncio.run(exercise())
+
+
+def test_a_live_picture_that_shows_nothing_new_is_not_sent(tmp_path):
+    where = [(110, 210)]
+    server = pointer_server(tmp_path, lambda: where[0])
+    sent = []
+    server._broadcast = sent.append
+    server.publish_appeared(1, detection())
+    server.publish_live(1, detection(), live_image())
+    server.publish_live(1, detection(), live_image())
+    assert len(sent) == 2
+    where[0] = (111, 210)  # the pointer moved over an unchanged picture
+    server.publish_live(1, detection(), live_image())
+    server.publish_live(1, detection(), live_image(11))
+    assert len(sent) == 4 and server._latest_state is sent[-1]
+
+
+def test_a_live_picture_never_starts_or_outlives_a_session(tmp_path):
+    alerts = []
+    server = MobileServer(
+        PairedDevices(tmp_path / "paired_devices.json"), lambda command, reply: None, port=0,
+        clock=lambda: NOW[0], on_appeared=lambda session, expires: alerts.append(session),
+    )
+    sent = []
+    server._broadcast = sent.append
+    server.publish_live(1, detection(), live_image())
+    assert sent == [] and alerts == []
+    server.publish_appeared(1, detection())
+    server.publish_gone()
+    server.publish_live(1, detection(), live_image())
+    assert [message["event"] for message in sent] == ["appeared", "gone"] and alerts == [1]
+    assert server._latest_state["type"] == "waiting"
+
+
+def test_phones_count_as_viewers_only_while_connected(mobile):
+    server, _, _ = mobile
+
+    async def exercise():
+        assert not server.has_viewers()
+        ws, _ = await authed(server)
+        async with ws:
+            assert server.has_viewers()
+        for _ in range(50):
+            if not server.has_viewers():
+                break
+            await asyncio.sleep(0.02)
+        assert not server.has_viewers()
+
+    asyncio.run(exercise())

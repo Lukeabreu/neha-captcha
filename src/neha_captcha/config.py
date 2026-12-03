@@ -23,6 +23,7 @@ class Config:
     hotkey: str = "ctrl+alt+c"
     macro_hotkey: str = ""
     interactive_view: bool = False
+    stream_fps: int = 12
     push_enabled: bool = False
     push_server: str = "https://ntfy.sh"
     sound_file: str = ""
@@ -40,7 +41,7 @@ CHOICES = {
     "submit": ("click", "enter", "none"),
     "typing": ("scancode", "unicode"),
 }
-MINIMUMS = {"interval_ms": 50, "key_delay_ms": 0, "paste_settle_ms": 0, "sound_repeat_s": 0}
+MINIMUMS = {"interval_ms": 50, "key_delay_ms": 0, "paste_settle_ms": 0, "sound_repeat_s": 0, "stream_fps": 0}
 _BOOLEANS = ("interactive_view", "push_enabled", "update_check", "debug")
 
 # The explanation written above each key in config.toml, in file order.
@@ -87,6 +88,12 @@ _DOCS = (
         "paired phones. Off by default; the desktop panel remains the primary interface.\n"
         "Paired phones receive captcha pictures and alerts whether this is on or off;\n"
         "pairing is always available from the Settings window.",
+    ),
+    (
+        "stream_fps",
+        "Pictures of the captcha sent to a connected phone each second while one is on\n"
+        "screen, so a click or a key is seen as it lands. At most 30; 0 sends one only\n"
+        "on each check. Only the captcha's own rectangle is read, never the whole screen.",
     ),
     (
         "push_enabled",

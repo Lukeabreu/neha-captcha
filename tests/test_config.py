@@ -113,6 +113,7 @@ TRICKY = Config(
     hotkey="ctrl+shift+f9",
     macro_hotkey="ctrl+alt+g",
     interactive_view=True,
+    stream_fps=20,
     push_enabled=True,
     push_server="https://ntfy.example.org:8443",
     sound_file="C:\\Users\\me\\sounds\\beep \"1\".wav",
@@ -154,3 +155,12 @@ def test_validate_values_accepts_a_complete_set():
 def test_validate_values_reports_every_problem():
     cfg, problems = validate_values({"interval_ms": 1, "relay": "nope", "capture": "window"})
     assert len(problems) == 3 and cfg.interval_ms == 500 and cfg.relay == "paste" and cfg.capture == "screen"
+
+
+def test_the_live_picture_rate_is_a_whole_number_and_zero_switches_it_off(tmp_path):
+    (tmp_path / "config.toml").write_text("stream_fps = 0\n")
+    assert load_config(tmp_path / "config.toml")[0].stream_fps == 0
+    cfg, problems = validate_values({"stream_fps": -1})
+    assert cfg.stream_fps == 12 and len(problems) == 1
+    cfg, problems = validate_values({"stream_fps": 12.5})
+    assert cfg.stream_fps == 12 and len(problems) == 1
