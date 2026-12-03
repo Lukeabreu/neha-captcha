@@ -55,7 +55,7 @@ panel never types or clicks in another program.
 You always solve the captcha yourself. The app never reads, recognises or guesses the text: there
 is no OCR, no model and no solving service in it. It notifies and relays, nothing else.
 
-One Python program, shipped as a single `neha-captcha.exe`. Windows only.
+One Python program, shipped as a single `neha-captcha-<version>.exe`. Windows only.
 
 ## Features
 
@@ -99,8 +99,9 @@ One Python program, shipped as a single `neha-captcha.exe`. Windows only.
 
 ## Quick start
 
-1. Download `neha-captcha.exe` from the [latest release](https://github.com/Lukeabreu/neha-captcha/releases/latest)
-   and put it in a folder of its own (it writes its config and log next to itself).
+1. Download `neha-captcha-<version>.exe` from the [latest release](https://github.com/Lukeabreu/neha-captcha/releases/latest)
+   and put it in a folder of its own (it writes its config and log next to itself). The file name
+   carries the version, so a newer exe sits beside the old one and reads the same `config.toml`.
 2. Run it. An icon appears in the tray; a `config.toml` with every setting and its default is
    written on first start.
 3. Run the program that shows the dialog in **windowed or borderless** mode.
@@ -250,7 +251,7 @@ and a hidden dialog in `capture = "screen"` mode still cannot provide a picture.
 Detection works on whatever is on screen, so a picture or a video of the dialog is enough to see
 the alert and the panel. To try the complete desktop flow, use the test page:
 
-1. Start `neha-captcha.exe`.
+1. Start the exe.
 2. Save [`tools/test-dialog.html`](tools/test-dialog.html) and open it in a browser, maximised.
    It shows the reference dialog with a real text field and a real Confirm button where the
    profile expects them.
@@ -505,7 +506,7 @@ python -m venv .venv
 .venv/bin/python scripts/preview_panel.py panel.png   # render the panel to a picture
 ```
 
-`neha-captcha.exe --check-update` runs one update check and writes the outcome to the log.
+Starting the exe with `--check-update` runs one update check and writes the outcome to the log.
 
 `python run.py` starts the app (Windows). `python run.py --selfcheck` loads the config and
 profiles, captures one frame, runs detection, builds the panel and the tray icon, then exits
