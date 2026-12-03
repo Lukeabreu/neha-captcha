@@ -5,6 +5,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -99,9 +100,29 @@ class ViiperClient:
         found = self._which("usbip.exe") or self._which("usbip")
         if found is not None:
             return found
+        registered = self._registered_usbip()
+        if registered is not None:
+            return registered
         program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
         installed = Path(program_files) / "USBip" / "usbip.exe"
         return str(installed) if installed.is_file() else None
+
+    def _registered_usbip(self) -> str | None:
+        if sys.platform != "win32":
+            return None
+        import winreg
+
+        key_name = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{199505b0-b93d-4521-a8c7-897818e0205a}_is1"
+        for view in (winreg.KEY_WOW64_64KEY, 0):
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key_name, 0, winreg.KEY_READ | view) as key:
+                    location, _ = winreg.QueryValueEx(key, "InstallLocation")
+            except OSError:
+                continue
+            executable = Path(location.strip().strip('"')) / "usbip.exe"
+            if executable.is_file():
+                return str(executable)
+        return None
 
     def _ensure_server(self) -> None:
         try:
@@ -122,18 +143,22 @@ class ViiperClient:
         environment = os.environ.copy()
         if self._usbip is not None and Path(self._usbip).is_absolute():
             environment["PATH"] = str(Path(self._usbip).parent) + os.pathsep + environment.get("PATH", "")
-        self._process = self._popen(
-            command,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            env=environment,
-        )
+        server_directory = self.workdir / "viiper"
+        server_directory.mkdir(parents=True, exist_ok=True)
+        with (self.workdir / "viiper-stderr.log").open("wb") as errors:
+            self._process = self._popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=errors,
+                stderr=subprocess.STDOUT,
+                cwd=server_directory,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                env=environment,
+            )
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             if self._process.poll() is not None:
-                raise OSError(f"VIIPER exited with code {self._process.returncode}; see viiper.log")
+                raise OSError(f"VIIPER exited with code {self._process.returncode}; see viiper.log and viiper-stderr.log")
             try:
                 self._request("ping")
                 return

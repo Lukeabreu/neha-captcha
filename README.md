@@ -120,8 +120,9 @@ Optional browser/phone interaction prefers a virtual USB keyboard and mouse. The
 [usbip-win2 0.9.8.1](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1), installing only
 its client and signed drivers (no GUI, SDK or debug symbols), and bundles
 [VIIPER 0.9.0](https://github.com/Alia5/VIIPER/releases/tag/v0.9.0), which the app starts on loopback
-only. An existing current USBip installation is reused. The app finds `usbip.exe` either on `PATH` or
-in `Program Files\USBip`; no global `PATH` change is needed. Without the driver, it logs the reason
+only. An existing USBip installation is reused instead of being upgraded automatically. The app
+finds `usbip.exe` on `PATH`, in `Program Files\USBip` or in the installation folder recorded in the
+Windows registry; no global `PATH` change is needed. Without the driver, it logs the reason
 and keeps using its existing `SendInput` backend. The portable exe does not install drivers.
 
 **USB devices on USB 3.0 hubs restart briefly while usbip-win2 is being installed.** Finish critical

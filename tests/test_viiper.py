@@ -1,6 +1,8 @@
 import json
 import logging
 import os
+import sys
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -209,6 +211,23 @@ def test_the_standard_usbip_install_location_is_used_without_a_global_path(tmp_p
     assert client._find_usbip() == str(executable)
 
 
+def test_the_registered_custom_usbip_install_location_is_used(tmp_path, monkeypatch):
+    executable = tmp_path / "custom-usbip" / "usbip.exe"
+    executable.parent.mkdir()
+    executable.write_bytes(b"usbip")
+    winreg = MagicMock()
+    winreg.HKEY_LOCAL_MACHINE = 0
+    winreg.KEY_WOW64_64KEY = 256
+    winreg.KEY_READ = 1
+    winreg.QueryValueEx.return_value = (str(executable.parent) + os.sep, 1)
+    monkeypatch.setitem(sys.modules, "winreg", winreg)
+    monkeypatch.setattr("neha_captcha.viiper.sys.platform", "win32")
+    client = ViiperClient(
+        tmp_path / "viiper.exe", tmp_path, logging.getLogger("test"), which=lambda name: None
+    )
+    assert client._find_usbip() == str(executable)
+
+
 def test_a_failed_combo_still_releases_the_virtual_keyboard():
     class FailOnce(FakeClient):
         def send_keyboard(self, modifiers, keys):
@@ -274,6 +293,8 @@ def test_missing_server_starts_the_bundled_loopback_server(tmp_path, monkeypatch
     assert "--api.addr=127.0.0.1:3242" in command and "--usb.addr=127.0.0.1:3241" in command
     assert "--no-tray" in command
     assert commands[0][1]["env"]["PATH"].startswith(str(usbip.parent) + os.pathsep)
+    assert commands[0][1]["cwd"] == tmp_path / "viiper"
+    assert commands[0][1]["cwd"].is_dir()
     client.close()
     assert process.terminated and process.returncode == 0
 

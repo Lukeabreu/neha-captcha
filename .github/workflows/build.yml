@@ -121,6 +121,7 @@ jobs:
           $p = Start-Process "$root\neha-captcha.exe" -ArgumentList '--selfcheck' -Wait -PassThru
           if (Test-Path "$root\neha-captcha.log") { Get-Content "$root\neha-captcha.log" }
           if (Test-Path "$root\viiper.log") { Get-Content "$root\viiper.log" }
+          if (Test-Path "$root\viiper-stderr.log") { Get-Content "$root\viiper-stderr.log" }
           if ($p.ExitCode -ne 0) { throw "installed exe self-check exited with $($p.ExitCode)" }
           $appLog = Get-Content "$root\neha-captcha.log" -Raw
           if (-not $appLog.Contains("input backend: VIIPER virtual USB HID")) { throw "installed exe did not select the VIIPER backend" }

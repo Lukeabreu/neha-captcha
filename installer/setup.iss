@@ -46,16 +46,24 @@ Filename: "{app}\neha-captcha.exe"; Description: "Launch Neha Captcha"; Flags: n
 Filename: "{app}\neha-captcha.exe"; Flags: nowait runasoriginaluser; Check: AutoUpdateLaunch
 
 [Code]
-function UsbipCurrent: Boolean;
+function UsbipInstalled: Boolean;
 var
-  Version: String;
+  Version, InstallDir: String;
 begin
   Result := RegQueryStringValue(
     HKEY_LOCAL_MACHINE_64,
     'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{199505b0-b93d-4521-a8c7-897818e0205a}_is1',
     'DisplayVersion', Version
-  ) and (Trim(Version) = '0.9.8.1') and
-    FileExists(ExpandConstant('{commonpf64}\USBip\usbip.exe'));
+  );
+  if not Result then
+    Exit;
+  if not RegQueryStringValue(
+    HKEY_LOCAL_MACHINE_64,
+    'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{199505b0-b93d-4521-a8c7-897818e0205a}_is1',
+    'InstallLocation', InstallDir
+  ) or (Trim(InstallDir) = '') then
+    InstallDir := ExpandConstant('{commonpf64}\USBip');
+  Result := FileExists(AddBackslash(Trim(InstallDir)) + 'usbip.exe');
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): string;
@@ -63,7 +71,7 @@ var
   ResultCode: Integer;
 begin
   Result := '';
-  if UsbipCurrent then
+  if UsbipInstalled then
     Exit;
 
   ExtractTemporaryFile('USBip-0.9.8.1-x64.exe');
@@ -77,7 +85,7 @@ begin
       SysErrorMessage(ResultCode);
     Exit;
   end;
-  if not UsbipCurrent then
+  if not UsbipInstalled then
     Result := 'usbip-win2 did not finish installing. Neha Captcha was not changed; see the USBip setup log.';
 end;
 
