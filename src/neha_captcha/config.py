@@ -22,6 +22,8 @@ class Config:
     hotkey: str = "ctrl+alt+c"
     macro_hotkey: str = ""
     interactive_view: bool = False
+    push_enabled: bool = False
+    firebase_credentials: str = ""
     sound_file: str = ""
     sound_repeat_s: int = 10
     update_check: bool = True
@@ -38,7 +40,7 @@ CHOICES = {
     "typing": ("scancode", "unicode"),
 }
 MINIMUMS = {"interval_ms": 50, "key_delay_ms": 0, "paste_settle_ms": 0, "sound_repeat_s": 0}
-_BOOLEANS = ("interactive_view", "update_check", "debug")
+_BOOLEANS = ("interactive_view", "push_enabled", "update_check", "debug")
 
 # The explanation written above each key in config.toml, in file order.
 _DOCS = (
@@ -83,6 +85,17 @@ _DOCS = (
         "paired phones. Off by default; the desktop panel remains the primary interface.\n"
         "Paired phones receive captcha pictures and alerts whether this is on or off;\n"
         "pairing is always available from the Settings window.",
+    ),
+    (
+        "push_enabled",
+        "Send metadata-only captcha alerts through Firebase Cloud Messaging (APNs on iOS).\n"
+        "Works while the phone app is suspended. Off by default; requires firebase_credentials.\n"
+        "The alert never contains the captcha image or answer. Interactive commands still use LAN.",
+    ),
+    (
+        "firebase_credentials",
+        "Path to a Firebase service-account JSON on this PC. Keep it private and outside the\n"
+        "application folder. It is read by the desktop only, never bundled or sent to phones.",
     ),
     ("sound_file", "Alert sound: a .wav path, or empty for the built-in one."),
     ("sound_repeat_s", "Seconds between repeats of the alert while unanswered. 0 plays it once."),

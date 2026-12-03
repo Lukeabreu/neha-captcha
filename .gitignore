@@ -8,3 +8,5 @@ dist/
 debug/
 neha-captcha.log
 config.toml
+service-account*.json
+firebase-service-account*.json

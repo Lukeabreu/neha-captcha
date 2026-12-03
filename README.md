@@ -180,12 +180,21 @@ switch on, answer, tap and drag commands use the same frame and window protectio
 WebSocket view. Turning the switch off also invalidates mobile commands already waiting in the
 desktop queue.
 
-Pairing uses a short-lived QR credential followed by a per-device token. The desktop stores only
-token hashes in `paired_devices.json`; tokens, QR payloads and answers are never logged. This is
-plaintext WebSocket transport intended for a trusted LAN, not the internet.
+Pairing uses a short-lived QR credential followed by a per-device auth token. The desktop stores
+only auth-token hashes, plus FCM registrations when remote push is enabled, in the owner-only
+`paired_devices.json`. Tokens, QR payloads and answers are never logged. The WebSocket is plaintext
+transport intended for a trusted LAN, not the internet.
 
-Mobile notifications are local notifications driven by the running app and its WebSocket. There is
-no APNs or remote push service, so alerts are not guaranteed after iOS or Android suspends the app.
+The running app can always show local notifications driven by its WebSocket. Optional remote push
+also works while the app is suspended: Firebase Cloud Messaging delivers to Android and through
+APNs to iOS. To enable it, follow the Firebase/APNs setup in the mobile repository, then select
+**Settings › Phone › Remote push** and your Firebase service-account JSON in **Firebase account**.
+Keep that credential private and outside the app folder; it is never bundled or sent to a phone.
+
+Remote alerts contain only the PC/session identifiers and expiry, never the captcha image or answer.
+They are sent once for a new captcha, not for image updates or dismissal. Push works outside the LAN,
+but pairing, pictures and interactive commands still require the authenticated LAN WebSocket. An
+iOS simulator can show the layout but cannot receive cloud FCM; test remote push on a physical phone.
 
 Both presentation options retain the capture limits: a minimised window, an unavailable monitor
 and a hidden dialog in `capture = "screen"` mode still cannot provide a picture.
@@ -265,6 +274,8 @@ with its explanations, so hand-written comments in it are not kept.
 | `hotkey` | `"ctrl+alt+c"` | Global hotkey to bring the captcha window forward |
 | `macro_hotkey` | `""` | Standard key/combo for the panel's macro pause/resume button |
 | `interactive_view` | `false` | Allow answers/clicks/drags from localhost and paired phones; phone images/alerts work either way |
+| `push_enabled` | `false` | Send metadata-only alerts through FCM/APNs while the phone app is suspended |
+| `firebase_credentials` | `""` | Private Firebase service-account JSON on this PC; required when remote push is on |
 | `sound_file` | `""` | A `.wav` to use instead of the built-in alert |
 | `sound_repeat_s` | `10` | Seconds between repeats while unanswered; `0` plays once |
 | `update_check` | `true` | Look for newer releases |
@@ -394,14 +405,14 @@ window; use borderless or windowed mode.
 
 ## Where the data lives
 
-Everything is next to the exe:
+The app writes these files next to the exe. Keep the Firebase service-account JSON elsewhere:
 
 | File | What |
 | --- | --- |
 | `config.toml` | Settings |
 | `neha-captcha.log` | Detection and relay events, rotated at 1 MB (the typed answer is never logged) |
 | `neha-captcha-crash.log` | Written only if the app dies inside native code; empty otherwise |
-| `paired_devices.json` | Stable PC ID and SHA-256 hashes of paired phone tokens, never the tokens themselves |
+| `paired_devices.json` | Stable PC ID, SHA-256 hashes of auth tokens, and FCM registrations; owner-only file, never logged |
 | `profiles/` | Your own profiles (optional) |
 | `debug/` | Last frame per profile and pictures of the screen from the last five times a dialog was lost, only with `debug = true` |
 
@@ -419,6 +430,7 @@ src/neha_captcha/
   relay.py        answer, click and drag relay sequences
   web.py          localhost HTTP/WebSocket server
   mobile.py       authenticated LAN phone pairing and captcha delivery
+  push.py         asynchronous metadata-only FCM/APNs alerts
   pairing.py      the QR pairing window
   panel.py        the visual Tk panel and Go to window button
   settings.py     the settings window

@@ -48,6 +48,14 @@ LAYOUT: tuple[tuple[tuple[str, tuple[Field, ...]], ...], ...] = (
                     "lets the localhost view and paired phones send answers, clicks and drags; "
                     "pictures and alerts reach paired phones either way",
                 ),
+                Field(
+                    "push_enabled", "Remote push", "bool",
+                    "uses Firebase/APNs when the app is suspended; alerts contain no captcha image or answer",
+                ),
+                Field(
+                    "firebase_credentials", "Firebase account", "file",
+                    "service-account JSON kept on this PC; never included in the app or sent to phones",
+                ),
             ),
         ),
         ("Diagnostics", (Field("debug", "Debug log and frames", "bool"),)),
@@ -233,7 +241,7 @@ class SettingsWindow:
             entry.pack(side="left", ipady=4)
             self.entries[field.key] = entry
             if field.kind == "file":
-                FlatButton(row, "browse", lambda: self._browse(variable), primary=False).pack(
+                FlatButton(row, "browse", lambda: self._browse(variable, field.key), primary=False).pack(
                     side="left", padx=(6, 0), ipady=4
                 )
         self.vars[field.key] = variable
@@ -244,9 +252,13 @@ class SettingsWindow:
                 anchor="w", justify="left", wraplength=330,
             ).pack(fill="x", padx=(2, 0))
 
-    def _browse(self, variable: tk.Variable) -> None:
+    def _browse(self, variable: tk.Variable, key: str) -> None:
+        firebase = key == "firebase_credentials"
         path = filedialog.askopenfilename(
-            parent=self.window, title="Alert sound", filetypes=[("Wave sound", "*.wav"), ("All files", "*.*")]
+            parent=self.window,
+            title="Firebase service account" if firebase else "Alert sound",
+            filetypes=[("JSON credentials", "*.json"), ("All files", "*.*")]
+            if firebase else [("Wave sound", "*.wav"), ("All files", "*.*")],
         )
         if path:
             variable.set(path)

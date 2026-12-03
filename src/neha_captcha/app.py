@@ -24,6 +24,7 @@ from .keys import parse_hotkey, parse_key_combo
 from .mobile import DEVICES_FILE, MobileServer, PairedDevices, PairingError
 from .paths import app_dir, resource_dir
 from .profiles import Profile, Rect, load_profiles
+from .push import PushNotifier
 from .relay import focus_target, relay_answer, relay_interaction
 from .update import Release, check_for_update, fetch_latest, is_newer, poll_updates
 from .watcher import Watcher
@@ -390,10 +391,13 @@ class App:
             lambda command: self.actions.put(("web_input", command)),
             self.log,
         )
+        mobile_store = PairedDevices(self.base / DEVICES_FILE, self.log)
+        self.push = PushNotifier(mobile_store, log=self.log)
         self.mobile = MobileServer(
-            PairedDevices(self.base / DEVICES_FILE, self.log),
+            mobile_store,
             lambda command, reply: self.actions.put(("mobile_input", (command, reply))),
             log=self.log,
+            on_appeared=self.push.notify,
         )
 
         self.icon = self._tray_icon()
@@ -423,6 +427,7 @@ class App:
 
         self.cfg = cfg
         self.log.setLevel(logging.DEBUG if cfg.debug else logging.INFO)
+        self.push.configure(cfg.push_enabled, cfg.firebase_credentials)
         # The mobile service runs whenever the app runs; the switch only controls interaction.
         if not self.mobile.running:
             try:
@@ -565,6 +570,7 @@ class App:
             self._hotkey = None
         self.web.stop()
         self.mobile.stop()
+        self.push.close()
         try:
             self.root.destroy()
         except Exception:

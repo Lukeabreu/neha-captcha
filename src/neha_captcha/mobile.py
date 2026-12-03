@@ -22,6 +22,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import urlsplit
 
 import cv2
@@ -40,10 +41,16 @@ MAX_HANDSHAKE_FAILURES = 5
 FAILURE_WINDOW_S = 60
 MAX_DEVICE_ID = 128
 MAX_DEVICES = 64
+MAX_PUSH_TOKEN = 4096
 PROTOCOL = 1
 
-# The file holds only the stable PC id and SHA-256 hashes of device tokens.
 DEVICES_FILE = "paired_devices.json"
+
+
+class PushRegistration(NamedTuple):
+    device_id: str
+    token: str
+    platform: str
 
 
 class PairingError(Exception):
@@ -82,13 +89,13 @@ def hash_token(token: str) -> str:
 
 
 class PairedDevices:
-    """Atomic JSON store for the stable PC id and hashed device tokens."""
+    """Atomic owner-only store for auth-token hashes and device push tokens."""
 
     def __init__(self, path: Path, log: logging.Logger | None = None) -> None:
         self._path = path
         self._log = log or logging.getLogger(__name__)
         self._lock = threading.Lock()
-        self._pc_id, self._tokens = self._load()
+        self._pc_id, self._tokens, self._push_tokens = self._load()
 
     @property
     def pc_id(self) -> str:
@@ -100,26 +107,69 @@ class PairedDevices:
         return expected is not None and hmac.compare_digest(expected, hash_token(token))
 
     def set_token(self, device_id: str, token: str) -> None:
-        """Stores only the hash; re-pairing a device replaces (rotates) its token."""
+        """Stores only the hash; re-pairing rotates auth and resets push registration."""
         with self._lock:
             self._tokens.pop(device_id, None)
             self._tokens[device_id] = hash_token(token)
+            self._push_tokens.pop(device_id, None)
             while len(self._tokens) > MAX_DEVICES:
-                self._tokens.pop(next(iter(self._tokens)))
+                evicted = next(iter(self._tokens))
+                self._tokens.pop(evicted)
+                self._push_tokens.pop(evicted, None)
             self._save()
 
-    def _load(self) -> tuple[str, dict[str, str]]:
+    def set_push_token(self, device_id: str, token: str, platform: str) -> None:
+        if device_id not in self._tokens:
+            raise ValueError("device is not paired")
+        if not isinstance(token, str) or not 1 <= len(token) <= MAX_PUSH_TOKEN or token.strip() != token:
+            raise ValueError("invalid push token")
+        if platform not in ("ios", "android"):
+            raise ValueError("invalid push platform")
+        with self._lock:
+            if device_id not in self._tokens:
+                raise ValueError("device is not paired")
+            for other, registration in list(self._push_tokens.items()):
+                if other != device_id and registration["token"] == token:
+                    self._push_tokens.pop(other)
+            self._push_tokens[device_id] = {"token": token, "platform": platform}
+            self._save()
+
+    def clear_push_token(self, device_id: str, token: str | None = None) -> None:
+        with self._lock:
+            current = self._push_tokens.get(device_id)
+            if current is not None and (token is None or current["token"] == token):
+                self._push_tokens.pop(device_id)
+                self._save()
+
+    def push_registrations(self) -> list[PushRegistration]:
+        with self._lock:
+            return [
+                PushRegistration(device_id, value["token"], value["platform"])
+                for device_id, value in self._push_tokens.items()
+            ]
+
+    def _load(self) -> tuple[str, dict[str, str], dict[str, dict[str, str]]]:
         try:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
             pc_id = raw["pc_id"]
             devices = raw["devices"]
+            push_tokens = raw.get("push_tokens", {})
             if not isinstance(pc_id, str) or not pc_id:
                 raise ValueError("bad pc_id")
             if not isinstance(devices, dict) or not all(
                 isinstance(key, str) and isinstance(value, str) for key, value in devices.items()
             ):
                 raise ValueError("bad devices")
-            return pc_id, dict(devices)
+            if not isinstance(push_tokens, dict) or not all(
+                isinstance(key, str)
+                and isinstance(value, dict)
+                and isinstance(value.get("token"), str)
+                and value.get("platform") in ("ios", "android")
+                for key, value in push_tokens.items()
+            ):
+                raise ValueError("bad push tokens")
+            push_tokens = {key: value for key, value in push_tokens.items() if key in devices}
+            return pc_id, dict(devices), push_tokens
         except FileNotFoundError:
             pass
         except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as error:
@@ -127,13 +177,16 @@ class PairedDevices:
             self._log.warning("%s could not be read, starting unpaired: %s", self._path.name, error)
         pc_id = f"pc-{secrets.token_hex(8)}"
         self._tokens = {}
+        self._push_tokens = {}
         self._pc_id = pc_id
         self._save()
-        return pc_id, {}
+        return pc_id, {}, {}
 
     def _save(self) -> None:
         # Lock is held by the caller. Written beside the target and swapped in.
-        body = json.dumps({"pc_id": self._pc_id, "devices": self._tokens}, indent=1)
+        body = json.dumps(
+            {"pc_id": self._pc_id, "devices": self._tokens, "push_tokens": self._push_tokens}, indent=1
+        )
         temporary = self._path.with_name(self._path.name + ".tmp")
         try:
             temporary.write_text(body, encoding="utf-8")
@@ -176,9 +229,11 @@ class MobileServer:
         port: int = PREFERRED_PORT,
         log: logging.Logger | None = None,
         clock: Callable[[], float] = time.time,
+        on_appeared: Callable[[int, int], None] | None = None,
     ) -> None:
         self._store = store
         self._on_command = on_command
+        self._on_appeared = on_appeared
         self._name = name if name is not None else socket.gethostname()
         self._host = host
         self._preferred_port = port
@@ -279,6 +334,11 @@ class MobileServer:
         message = self._captcha_message("appeared", frame_id, detection)
         self._latest_state = message
         self._broadcast(message)
+        if self._on_appeared is not None:
+            try:
+                self._on_appeared(self._session_id, self._expires_at_ms)
+            except Exception:
+                self._log.exception("could not queue remote captcha alerts")
 
     def publish_updated(self, frame_id: int, detection: Detection) -> None:
         if not self._session_active:
@@ -487,6 +547,16 @@ class MobileServer:
 
     def _command(self, client: _Client, raw: str | bytes) -> None:
         try:
+            value = json.loads(raw)
+            if isinstance(value, dict) and value.get("type") in ("push_register", "push_unregister"):
+                if value["type"] == "push_register":
+                    self._store.set_push_token(
+                        client.device_id, value.get("token"), value.get("platform")
+                    )
+                else:
+                    self._store.clear_push_token(client.device_id)
+                _put_latest(client.outgoing, {"type": "result", "status": "sent"})
+                return
             command = parse_command(raw)
         except (UnicodeDecodeError, ValueError, TypeError, json.JSONDecodeError):
             _put_latest(client.outgoing, {"type": "result", "status": "invalid"})

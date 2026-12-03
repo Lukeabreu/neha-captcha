@@ -616,3 +616,89 @@ def test_a_failing_command_callback_does_not_stop_the_server(mobile):
             assert json.loads(await ws.recv())["frame_id"] == 32
 
     asyncio.run(exercise())
+
+
+# -- remote push registration --
+
+
+def test_old_store_without_push_tokens_remains_compatible(tmp_path):
+    path = tmp_path / "paired_devices.json"
+    old = PairedDevices(path)
+    old.set_token("phone-1", "auth-token")
+    raw = json.loads(path.read_text())
+    raw.pop("push_tokens")
+    path.write_text(json.dumps(raw))
+    store = PairedDevices(path)
+    assert store.verify("phone-1", "auth-token")
+    assert store.push_registrations() == []
+    store.set_push_token("phone-1", "fcm-token", "ios")
+    assert store.push_registrations() == [("phone-1", "fcm-token", "ios")]
+    assert PairedDevices(path).push_registrations() == [("phone-1", "fcm-token", "ios")]
+
+
+def test_push_tokens_are_replaced_deduplicated_and_cleared(tmp_path):
+    store = PairedDevices(tmp_path / "paired_devices.json")
+    store.set_token("phone-1", "one")
+    store.set_token("phone-2", "two")
+    store.set_push_token("phone-1", "shared", "ios")
+    store.set_push_token("phone-2", "shared", "android")
+    assert store.push_registrations() == [("phone-2", "shared", "android")]
+    store.set_push_token("phone-2", "new", "android")
+    store.clear_push_token("phone-2", "shared")
+    assert store.push_registrations() == [("phone-2", "new", "android")]
+    store.clear_push_token("phone-2")
+    assert store.push_registrations() == []
+
+
+@pytest.mark.parametrize("token,platform", [("", "ios"), (" bad", "ios"), ("token", "web")])
+def test_invalid_push_registration_is_rejected(tmp_path, token, platform):
+    store = PairedDevices(tmp_path / "paired_devices.json")
+    store.set_token("phone-1", "auth")
+    with pytest.raises(ValueError):
+        store.set_push_token("phone-1", token, platform)
+    assert store.push_registrations() == []
+
+
+def test_push_registration_works_while_interaction_is_off(mobile):
+    server, commands, store = mobile
+
+    async def exercise():
+        ws, _ = await authed(server)
+        async with ws:
+            await ws.send(json.dumps({"type": "push_register", "token": "private-fcm", "platform": "ios"}))
+            assert json.loads(await ws.recv()) == {"type": "result", "status": "sent"}
+            assert store.push_registrations() == [("phone-1", "private-fcm", "ios")]
+            await ws.send(json.dumps({"type": "push_unregister"}))
+            assert json.loads(await ws.recv()) == {"type": "result", "status": "sent"}
+            assert store.push_registrations() == []
+
+    asyncio.run(exercise())
+    assert commands == []
+
+
+def test_invalid_push_command_does_not_replace_the_token(mobile):
+    server, _, store = mobile
+
+    async def exercise():
+        ws, _ = await authed(server)
+        async with ws:
+            await ws.send(json.dumps({"type": "push_register", "token": "existing", "platform": "android"}))
+            assert json.loads(await ws.recv())["status"] == "sent"
+            await ws.send(json.dumps({"type": "push_register", "token": "", "platform": "android"}))
+            assert json.loads(await ws.recv()) == {"type": "result", "status": "invalid"}
+            assert store.push_registrations() == [("phone-1", "existing", "android")]
+
+    asyncio.run(exercise())
+
+
+def test_remote_alert_callback_only_runs_for_a_new_appearance(tmp_path):
+    alerts = []
+    store = PairedDevices(tmp_path / "paired_devices.json")
+    server = MobileServer(
+        store, lambda command, reply: None, port=0, clock=lambda: NOW[0],
+        on_appeared=lambda session, expires: alerts.append((session, expires)),
+    )
+    server.publish_appeared(1, detection())
+    server.publish_updated(2, detection())
+    server.publish_gone()
+    assert alerts == [(1, int(NOW[0] * 1000) + CAPTCHA_TTL_MS)]
