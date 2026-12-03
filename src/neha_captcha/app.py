@@ -21,6 +21,7 @@ from .config import Config, load_config, push_server_url, save_config
 from .controller import Controller
 from .debug import save_debug_frame, save_lost_frames
 from .detect import Match, best_match, search_region
+from .elevate import restart_elevated, should_elevate
 from .keys import parse_hotkey, parse_key_combo
 from .mobile import (
     DEVICES_FILE,
@@ -335,18 +336,26 @@ def main(argv: list[str] | None = None) -> int:
     if sys.platform != "win32":
         print(f"{APP_NAME} runs on Windows only")
         return 1
-    return _run()
+    return _run(args)
 
 
-def _run() -> int:
-    from .win32.windows import set_dpi_aware, single_instance
+def _run(args: list[str]) -> int:
+    from .win32.windows import process_elevated, run_elevated, set_dpi_aware, single_instance
 
     set_dpi_aware()
+    base = app_dir()
+    # Before the single-instance lock is taken: the elevated copy needs it.
+    refused = False
+    if should_elevate(args, load_config(base / "config.toml")[0].run_as_admin, process_elevated()):
+        if restart_elevated(args, run_elevated):
+            return 0
+        refused = True
     if not single_instance(APP_NAME):
         return 0
-    base = app_dir()
     log = setup_logging(base)
     crash_file = install_crash_reporting(base, log)
+    if refused:
+        log.warning("could not start as administrator; an elevated program will not take answers, clicks or keys")
     try:
         cfg, warnings = load_config(base / "config.toml")
         for warning in warnings:
