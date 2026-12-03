@@ -451,8 +451,10 @@ def test_a_phone_types_live_and_focuses_the_answer_field():
     rig.c.mobile_input({"type": "focus_input", "frame_id": 1}, replies.append)
     rig.c.mobile_input({"type": "text", "frame_id": 1, "text": "ab"}, replies.append)
     rig.c.mobile_input({"type": "key", "frame_id": 1, "key": "enter"}, replies.append)
-    assert replies == ["sent", "sent", "sent"]
-    assert [command["type"] for command, _ in rig.web_commands] == ["focus_input"] and rig.stays == [True]
+    rig.c.mobile_input({"type": "confirm", "frame_id": 1}, replies.append)
+    assert replies == ["sent", "sent", "sent", "sent"]
+    assert [command["type"] for command, _ in rig.web_commands] == ["focus_input", "confirm"]
+    assert rig.stays == [True, True]
     assert [command["type"] for command, _ in rig.typed] == ["text", "key"]
     assert rig.relayed == [] and rig.panel.visible
 
@@ -479,9 +481,10 @@ def test_the_local_view_cannot_type_live_into_the_game():
         {"type": "text", "frame_id": 1, "text": "a"},
         {"type": "key", "frame_id": 1, "key": "enter"},
         {"type": "focus_input", "frame_id": 1},
+        {"type": "confirm", "frame_id": 1},
     ):
         rig.c.web_input(command)
-    assert rig.typed == [] and rig.web_commands == [] and rig.web_statuses == ["invalid"] * 3
+    assert rig.typed == [] and rig.web_commands == [] and rig.web_statuses == ["invalid"] * 4
 
 
 def test_a_live_typing_failure_is_reported_without_the_text(caplog):

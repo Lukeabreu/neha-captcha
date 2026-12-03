@@ -58,7 +58,7 @@ def parse_command(raw: str | bytes) -> dict:
             "frame_id": value["frame_id"],
             "points": [_point(point, timed=True) for point in points],
         }
-    if kind == "focus_input":
+    if kind in ("focus_input", "confirm"):
         return {"type": kind, "frame_id": value["frame_id"]}
     if kind == "text":
         text = value.get("text")

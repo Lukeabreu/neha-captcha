@@ -409,3 +409,11 @@ def test_live_keys_are_not_sent_when_the_window_cannot_take_them():
     assert gone.keys({"type": "key", "key": "enter"}) is RelayResult.NO_WINDOW
     for rig in (stuck, gone):
         assert not {"type_scancode", "type_unicode", "key_combo"} & set(rig.names)
+
+
+def test_confirming_clicks_the_button_the_picture_does_not_show():
+    rig = Rig()
+    assert rig.interact({"type": "confirm"}, INTERACTIVE_PLACEMENT, stay=True) is RelayResult.SENT
+    point = (INTERACTIVE_PLACEMENT.confirm.x, INTERACTIVE_PLACEMENT.confirm.y)
+    assert point != (INTERACTIVE_PLACEMENT.input.x, INTERACTIVE_PLACEMENT.input.y)
+    assert ("mouse_down", *point) in rig.actions and ("mouse_up", *point) in rig.actions

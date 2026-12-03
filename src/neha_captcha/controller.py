@@ -163,7 +163,7 @@ class Controller:
                 result = self._relay(command["answer"], self._current)
             elif kind in {"click", "drag"} and self._interact is not None:
                 result = self._interact(command, self._current, phone)
-            elif kind == "focus_input" and phone and self._interact is not None:
+            elif kind in {"focus_input", "confirm"} and phone and self._interact is not None:
                 result = self._interact(command, self._current, True)
             elif kind in {"text", "key"} and phone and self._type_keys is not None:
                 result = self._type_keys(command, self._current)

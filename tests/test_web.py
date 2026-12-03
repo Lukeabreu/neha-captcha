@@ -176,6 +176,8 @@ def test_a_later_viewer_starts_from_the_picture_not_from_an_old_result(server):
         {"type": "text", "frame_id": 1, "text": "x" * (MAX_LIVE_TEXT + 1)},
         {"type": "text", "frame_id": 1, "text": 5},
         {"type": "focus_input"},
+        {"type": "confirm"},
+        {"type": "confirm", "frame_id": 0},
     ],
 )
 def test_command_validation_rejects_malformed_or_unsupported_input(command):
@@ -202,3 +204,4 @@ def test_live_typing_commands_keep_the_text_exactly_as_typed():
             "type": "key", "frame_id": 3, "key": key
         }
     assert parse_command('{"type":"focus_input","frame_id":9,"x":0.5}') == {"type": "focus_input", "frame_id": 9}
+    assert parse_command('{"type":"confirm","frame_id":9}') == {"type": "confirm", "frame_id": 9}

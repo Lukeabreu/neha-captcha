@@ -124,6 +124,8 @@ def relay_interaction(
         points = [_dialog_point(command, placement.dialog)]
     elif kind == "focus_input":
         points = [(placement.input.x, placement.input.y)]
+    elif kind == "confirm":
+        points = [(placement.confirm.x, placement.confirm.y)]
     elif kind == "drag":
         raw_points = command.get("points")
         if not isinstance(raw_points, list) or not 2 <= len(raw_points) <= 64:
