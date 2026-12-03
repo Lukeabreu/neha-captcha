@@ -180,7 +180,8 @@ def test_qr_payload_has_every_field_and_decodes_back(mobile):
         "expires_at": int(NOW[0]) + PAIRING_TTL_S,
     }
     assert len(payload["pairing_token"]) >= 24
-    decoded, _, _ = cv2.QRCodeDetector().detectAndDecode(np.array(image.convert("L")))
+    # The plain QRCodeDetector fails to read about one in forty of these codes.
+    decoded, _, _ = cv2.QRCodeDetectorAruco().detectAndDecode(np.array(image.convert("L")))
     assert json.loads(decoded) == payload
 
 
