@@ -202,7 +202,7 @@ desktop queue.
 The phone types live: what you type on its keyboard is entered in the dialog's window key by key,
 through the `typing` setting, with no separate answer to send. Opening the phone keyboard clicks
 the profile's answer field first, and the app's **Confirm** button clicks the profile's confirm
-point, which lies outside the picture. Only text and the Backspace, Enter, Tab and Esc keys are accepted,
+point. The picture is the whole dialog, so a tap on its own Confirm button does the same. Only text and the Backspace, Enter, Tab and Esc keys are accepted,
 one at a time and only while a captcha is on screen: there are no modifiers or shortcuts, so a
 paired phone cannot drive the rest of the PC.
 
@@ -352,7 +352,7 @@ profiles/
 ```toml
 # profile.toml — pixels in the reference screenshot, measured from the anchor's top-left
 threshold = 0.85              # match score needed, 0..1
-dialog = [-37, -4, 234, 186]  # x, y, width, height of the area shown in the panel
+dialog = [-45, -4, 250, 270]  # x, y, width, height of the area shown in the panel and on a phone
 input = [55, 149]             # point to click to focus the text field
 confirm = [80, 244]           # point to click to submit
 ```

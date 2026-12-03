@@ -11,19 +11,19 @@ DAEVA = Path("profiles/daeva")
 def test_daeva_loads():
     p = load_profile(DAEVA)
     assert p.name == "daeva" and p.anchor.shape == (48, 160) and p.anchor.dtype == np.uint8
-    assert p.threshold == 0.85 and p.dialog == Rect(-37, -4, 234, 186)
+    assert p.threshold == 0.85 and p.dialog == Rect(-45, -4, 250, 270)
     assert p.input == Point(55, 149) and p.confirm == Point(80, 244)
 
 
 def test_place_at_scale_one_lands_on_reference_pixels():
     pl = place(load_profile(DAEVA), 45, 4, 1.0)
-    assert pl.dialog == Rect(8, 0, 234, 186)
+    assert pl.dialog == Rect(0, 0, 250, 270)
     assert pl.input == Point(100, 153) and pl.confirm == Point(125, 248)
 
 
 def test_place_scales_offsets_and_sizes():
     pl = place(load_profile(DAEVA), 1000, 500, 2.0)
-    assert pl.dialog == Rect(926, 492, 468, 372) and pl.input == Point(1110, 798)
+    assert pl.dialog == Rect(910, 492, 500, 540) and pl.input == Point(1110, 798)
 
 
 def test_override_replaces_builtin_and_bad_folder_is_skipped(tmp_path):

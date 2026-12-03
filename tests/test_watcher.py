@@ -32,7 +32,7 @@ def test_appears_on_second_hit_then_updates():
     assert a == [] and isinstance(b[0], Appeared) and isinstance(c[0], Updated)
     assert b[0].detection.profile_name == "daeva"
     assert b[0].detection.placement.input == Point(800, 453)
-    assert b[0].detection.crop.shape[:2] == (186, 234)
+    assert b[0].detection.crop.shape[:2] == (270, 250)
 
 
 def test_gone_after_three_misses():
