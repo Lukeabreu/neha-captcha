@@ -185,6 +185,7 @@ def test_qr_payload_has_every_field_and_decodes_back(mobile):
     # The plain QRCodeDetector fails to read about one in forty of these codes.
     decoded, _, _ = cv2.QRCodeDetectorAruco().detectAndDecode(np.array(image.convert("L")))
     assert json.loads(decoded) == payload
+    assert image.width == image.height <= 320
 
 
 def test_reopening_the_qr_rotates_only_the_pairing_token(mobile):

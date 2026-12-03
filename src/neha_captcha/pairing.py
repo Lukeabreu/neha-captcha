@@ -83,6 +83,10 @@ class PairingWindow:
             self.expiry.config(text="")
             return
         self._expires_at = float(payload["expires_at"])
+        # The code is drawn in screen pixels, which shrink on a high-density display.
+        scale = max(1, round(self.window.winfo_fpixels("1i") / 96))
+        if scale > 1:
+            image = image.resize((image.width * scale, image.height * scale), Image.NEAREST)
         self._photo = ImageTk.PhotoImage(image)
         self.qr.config(image=self._photo)
         self.info.config(text=f"PC: {payload['name']}", fg=theme.FG)

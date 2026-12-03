@@ -47,6 +47,9 @@ MAX_DEVICES = 64
 # The shape of the ntfy topics made here, checked again when the file is read back.
 PUSH_TOPIC = re.compile(r"neha-[0-9a-f]{32}")
 PROTOCOL = 1
+# Screen pixels per QR module. A phone reads this easily off a monitor at arm's
+# length; the library's default of 10 fills a third of the screen.
+QR_MODULE_PX = 4
 
 # The macro pause key as paired phones see it. Which of the last two holds is a
 # guess from the presses sent here; the macro tool's own state cannot be read.
@@ -328,7 +331,7 @@ class MobileServer:
             "pairing_token": token,
             "expires_at": expires_at,
         }
-        qr = qrcode.make(json.dumps(payload, separators=(",", ":")), border=2)
+        qr = qrcode.make(json.dumps(payload, separators=(",", ":")), border=2, box_size=QR_MODULE_PX)
         return payload, qr.get_image()
 
     # -- state and frames (Tk thread) --
