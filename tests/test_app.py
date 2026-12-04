@@ -175,6 +175,13 @@ def test_a_phone_toggle_presses_the_key_and_tells_every_phone_the_new_state():
     assert replies == ["sent", "sent"] and app.mobile.macro == "running"
 
 
+def test_a_phone_toggle_can_send_a_mouse_hotkey():
+    calls = []
+    app = macro_app(FakeInput(calls), hotkey="ctrl+mouse4")
+    app._toggle_macro()
+    assert calls == [("key_combo", "ctrl", "mouse4")]
+
+
 def test_a_phone_toggle_without_a_configured_key_presses_nothing():
     calls = []
     app = macro_app(FakeInput(calls), hotkey="")
@@ -273,7 +280,7 @@ def test_version_is_the_same_everywhere():
     import neha_captcha
 
     project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
-    assert project["version"] == neha_captcha.__version__ == "0.6.7"
+    assert project["version"] == neha_captcha.__version__ == "0.6.8"
 
 
 def test_only_an_installed_public_copy_can_run_the_updater(tmp_path):

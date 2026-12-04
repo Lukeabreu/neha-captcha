@@ -1,6 +1,6 @@
 import pytest
 
-from neha_captcha.keys import parse_hotkey, parse_key_combo, scancode_for, shift_for, to_absolute, virtual_key_for
+from neha_captcha.keys import mouse_button_for, parse_hotkey, parse_key_combo, scancode_for, shift_for, to_absolute, virtual_key_for
 
 
 def test_scancodes():
@@ -30,6 +30,11 @@ def test_parse_hotkey():
         ("enter", ("enter",)),
         ("ScrollLock", ("scrolllock",)),
         ("pause", ("pause",)),
+        ("mouse4", ("mouse4",)),
+        ("Ctrl+Shift+Mouse5", ("ctrl", "shift", "mouse5")),
+        ("up", ("up",)),
+        ("num0", ("num0",)),
+        ("ctrl+-", ("ctrl", "-")),
     ],
 )
 def test_parse_macro_key_combo(text, expected):
@@ -46,6 +51,12 @@ def test_virtual_keys_cover_function_keys_and_names():
     assert virtual_key_for("f13") == 0x7C
     assert virtual_key_for("f24") == 0x87
     assert virtual_key_for("enter") == 0x0D
+    assert virtual_key_for("up") == 0x26 and virtual_key_for("num0") == 0x60
+
+
+def test_mouse_button_names_map_to_hid_button_numbers():
+    assert [mouse_button_for(f"mouse{button}") for button in range(1, 6)] == list(range(5))
+    assert mouse_button_for("g") is None
 
 
 @pytest.mark.parametrize("bad", ["", "ctrl+", "ctrl+alt", "hyper+c", "ctrl+cc", "c", "ctrl+f13", "ctrl+ctrl+c"])

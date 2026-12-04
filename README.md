@@ -147,19 +147,20 @@ icon opens Settings.
 
 ## Pausing an external macro
 
-Set **Macro › Pause/resume key** to the key or combo that toggles your external macro, such as
-`f13`, `scrolllock` or `ctrl+alt+g`. The captcha panel then has a **Pause macro** / **Resume
-macro** button, and so does the mobile app for every paired phone. The phone's button works
-whether or not **Allow answers** is on: it can only press this one key. Pause the macro before
-entering the captcha and resume it after the dialog is solved.
+Click **Macro › Pause/resume key**, then press the key, combo or mouse button that toggles your
+external macro, such as `f13`, `scrolllock`, `ctrl+alt+g` or `mouse4`. Escape cancels recording;
+**Clear** hides the macro controls. The captcha panel then has a **Pause macro** / **Resume macro**
+button, and so does the mobile app for every paired phone. The phone's button works whether or not
+**Allow answers** is on: it can only press this one hotkey. Pause the macro before entering the
+captcha and resume it after the dialog is solved.
 
-The button sends the key through Windows, held for a twentieth of a second, and changes its label
-only after a successful send. It cannot read the macro tool's actual state, so check that the
-macro stopped before typing; pressing the real key yourself leaves the label one step behind. A
-failed send leaves the label unchanged and shows an error.
+The button sends the hotkey, held for a twentieth of a second, and changes its label only after a
+successful send. It cannot read the macro tool's actual state, so check that the macro stopped
+before typing; pressing the real key yourself leaves the label one step behind. A failed send
+leaves the label unchanged and shows an error.
 
-The key is sent through the virtual HID keyboard when VIIPER is available, or simulated through
-Windows otherwise. A tool that listens for Windows keys (AutoHotkey and similar) sees it. Macros
+The hotkey is sent through the virtual HID keyboard and mouse when VIIPER is available, or simulated
+through Windows otherwise. A tool that listens for Windows input (AutoHotkey and similar) sees it. Macros
 that run from a hardware key of the device itself, as iCUE and G HUB assignments do, are started
 and stopped by that physical key and may not react to either path: try the button with your tool
 before relying on it. A script that polls a lock key, such as a G HUB Lua script checking Scroll
@@ -349,7 +350,7 @@ with its explanations, so hand-written comments in it are not kept.
 | `key_delay_ms` | `30` | Pause between each click and key |
 | `paste_settle_ms` | `100` | For `paste`: wait before the clipboard is put back |
 | `hotkey` | `"ctrl+alt+c"` | Global hotkey to bring the captcha window forward |
-| `macro_hotkey` | `""` | Standard key/combo pressed by the macro pause/resume button on the panel and on paired phones |
+| `macro_hotkey` | `""` | Standard key, mouse button or combo pressed by the macro pause/resume button on the panel and on paired phones |
 | `interactive_view` | `false` | Allow answers/clicks/drags from localhost and clicks/drags/live typing from paired phones; phone images/alerts work either way |
 | `stream_fps` | `12` | Pictures of the captcha sent to a connected phone each second (at most 30); `0` sends one per check |
 | `push_enabled` | `false` | Alert paired phones through ntfy when a captcha appears, also while the phone app is closed |

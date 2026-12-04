@@ -135,6 +135,15 @@ def test_secret_fields_become_password_controls(settings):
     assert "field.kind === 'secret' ? 'password'" in javascript
 
 
+def test_macro_hotkey_has_a_keyboard_and_mouse_recorder(settings):
+    window, _ = settings
+    assert next(field for field in FIELDS if field.key == "macro_hotkey").kind == "hotkey"
+    with request(window, "settings.js") as response:
+        javascript = response.read().decode()
+    assert "event.code" in javascript and "`mouse${event.button + 1}`" in javascript
+    assert "field.kind === 'hotkey'" in javascript and "stopRecording" in javascript
+
+
 def test_pair_button_calls_the_callback_without_saving():
     pairs = []
     window, saved = make_settings(on_pair=lambda: pairs.append(1))

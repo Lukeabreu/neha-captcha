@@ -217,6 +217,15 @@ def test_a_failed_send_mid_combo_still_releases_the_held_key(monkeypatch):
     assert sent[0] == (0x11, False) and (0x11, True) in sent
 
 
+def test_mouse_macro_combo_emits_modifier_and_xbutton_down_and_up(monkeypatch):
+    sent = []
+    monkeypatch.setattr(input_module, "_send", lambda *events: sent.append(events[0]) or 1)
+    Input(0).key_combo("ctrl", "mouse4")
+    assert sent[0].ki.wVk == 0x11 and sent[-1].ki.dwFlags == input_module.KEYEVENTF_KEYUP
+    assert [event.mi.dwFlags for event in sent[1:3]] == [input_module.MOUSEEVENTF_XDOWN, input_module.MOUSEEVENTF_XUP]
+    assert [event.mi.mouseData for event in sent[1:3]] == [input_module.XBUTTON1, input_module.XBUTTON1]
+
+
 def test_round_corners_is_harmless_on_any_window(tk_root):
     top = tk.Toplevel(tk_root)
     top.overrideredirect(True)

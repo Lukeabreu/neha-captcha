@@ -56,6 +56,12 @@ def test_invalid_value_falls_back_with_warning(tmp_path, line, key):
     assert len(warnings) == 1 and key in warnings[0]
 
 
+def test_mouse_macro_hotkeys_are_valid(tmp_path):
+    (tmp_path / "config.toml").write_text('macro_hotkey = "ctrl+mouse4"\n')
+    cfg, warnings = load_config(tmp_path / "config.toml")
+    assert cfg.macro_hotkey == "ctrl+mouse4" and warnings == []
+
+
 def test_unparseable_file_gives_defaults_and_warning(tmp_path):
     path = tmp_path / "config.toml"
     path.write_text("relay = = =")

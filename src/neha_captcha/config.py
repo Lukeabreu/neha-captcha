@@ -77,8 +77,8 @@ _DOCS = (
     ("hotkey", "Global hotkey that brings the captcha window forward."),
     (
         "macro_hotkey",
-        "Standard key or combo that toggles pause in your external macro tool, such as\n"
-        'f13, scrolllock or "ctrl+alt+g". Empty hides the button on the panel and on paired\n'
+        "Key, mouse button or combo that toggles pause in your external macro tool, such as\n"
+        'f13, mouse4 or "ctrl+alt+g". Empty hides the button on the panel and on paired\n'
         "phones. Proprietary Corsair G keys cannot be emitted directly; configure a standard\n"
         "combo in the macro tool instead.",
     ),
@@ -208,7 +208,7 @@ def _problem(key: str, value: object) -> str | None:
         try:
             parse_key_combo(value)
         except ValueError:
-            return "is not a standard key or combo like f13 or ctrl+alt+g"
+            return "is not a standard key, mouse button or combo like f13, mouse4 or ctrl+alt+g"
     return None
 
 

@@ -2,14 +2,18 @@ import ctypes
 import time
 from ctypes import wintypes
 
-from ..keys import scancode_for, shift_for, to_absolute, virtual_key_for
+from ..keys import mouse_button_for, scancode_for, shift_for, to_absolute, virtual_key_for
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 
 INPUT_MOUSE, INPUT_KEYBOARD = 0, 1
 KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, KEYEVENTF_SCANCODE = 0x0002, 0x0004, 0x0008
 MOUSEEVENTF_MOVE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP = 0x0001, 0x0002, 0x0004
+MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP = 0x0008, 0x0010
+MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP = 0x0020, 0x0040
+MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP = 0x0080, 0x0100
 MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_ABSOLUTE = 0x4000, 0x8000
+XBUTTON1, XBUTTON2 = 1, 2
 MAPVK_VK_TO_VSC = 0
 SHIFT_SCANCODE = 0x2A
 VK_CAPITAL = 0x14
@@ -71,12 +75,24 @@ def _send(*events: INPUT) -> int:
     return user32.SendInput(len(events), array, ctypes.sizeof(INPUT))
 
 
-def _mouse(flags: int, dx: int = 0, dy: int = 0) -> INPUT:
-    return INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(dx, dy, 0, flags, 0, 0))
+def _mouse(flags: int, dx: int = 0, dy: int = 0, data: int = 0) -> INPUT:
+    return INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(dx, dy, data, flags, 0, 0))
 
 
 def _key(vk: int, scan: int, flags: int) -> INPUT:
     return INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(vk, scan, flags, 0, 0))
+
+
+def _mouse_button_events(button: int) -> tuple[INPUT, INPUT]:
+    pairs = (
+        (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, 0),
+        (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, 0),
+        (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, 0),
+        (MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, XBUTTON1),
+        (MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, XBUTTON2),
+    )
+    down, up, data = pairs[button]
+    return _mouse(down, data=data), _mouse(up, data=data)
 
 
 def send_input_available() -> bool:
@@ -132,17 +148,27 @@ class Input:
 
     def key_combo(self, *keys: str, hold_s: float = 0.0) -> None:
         """Presses the keys together. `hold_s` is the least time they stay down."""
-        codes = [self._virtual_key(key) for key in keys]
+        button = mouse_button_for(keys[-1]) if keys else None
+        key_names = keys[:-1] if button is not None else keys
+        codes = [self._virtual_key(key) for key in key_names]
         held: list[INPUT] = []
+        mouse_up = None
         try:
             for vk in codes:
                 scan = user32.MapVirtualKeyW(vk, MAPVK_VK_TO_VSC)
                 self._emit(_key(vk, scan, 0))
                 held.append(_key(vk, scan, KEYEVENTF_KEYUP))
+            if button is not None:
+                mouse_down, mouse_up = _mouse_button_events(button)
+                self._emit(mouse_down)
             if hold_s > self._delay:
                 time.sleep(hold_s - self._delay)
         finally:
-            self._release(held)
+            try:
+                if mouse_up is not None:
+                    self._emit(mouse_up)
+            finally:
+                self._release(held)
 
     def caps_lock(self) -> bool:
         return bool(user32.GetKeyState(VK_CAPITAL) & 1)

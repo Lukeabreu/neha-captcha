@@ -3,6 +3,75 @@
   let state;
   const controls = new Map();
   let checkedRelease = null;
+  let recording = null;
+  let suppressMouseAction = false;
+
+  const KEY_NAMES = {
+    Enter: 'enter', Escape: 'esc', Backspace: 'backspace', Tab: 'tab', Space: 'space',
+    ScrollLock: 'scrolllock', Pause: 'pause', CapsLock: 'capslock', PrintScreen: 'printscreen',
+    Insert: 'insert', Delete: 'delete', Home: 'home', End: 'end', PageUp: 'pageup', PageDown: 'pagedown',
+    ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', ContextMenu: 'contextmenu',
+    NumLock: 'numlock', NumpadAdd: 'numadd', NumpadSubtract: 'numsubtract',
+    NumpadMultiply: 'nummultiply', NumpadDivide: 'numdivide', NumpadDecimal: 'numdecimal', NumpadEnter: 'numenter',
+    Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\', IntlBackslash: '\\',
+    Semicolon: ';', Quote: "'", Backquote: '`', Comma: ',', Period: '.', Slash: '/',
+  };
+  const MODIFIERS = {
+    ControlLeft: 'ctrl', ControlRight: 'ctrl', ShiftLeft: 'shift', ShiftRight: 'shift',
+    AltLeft: 'alt', AltRight: 'alt', MetaLeft: 'win', MetaRight: 'win',
+  };
+  const KEY_LABELS = {
+    ctrl: 'Ctrl', shift: 'Shift', alt: 'Alt', win: 'Win', esc: 'Esc', scrolllock: 'Scroll Lock',
+    capslock: 'Caps Lock', printscreen: 'Print Screen', pageup: 'Page Up', pagedown: 'Page Down',
+    numlock: 'Num Lock', numadd: 'Numpad +', numsubtract: 'Numpad -', nummultiply: 'Numpad *',
+    numdivide: 'Numpad /', numdecimal: 'Numpad .', numenter: 'Numpad Enter', contextmenu: 'Menu',
+    mouse1: 'Left mouse', mouse2: 'Right mouse', mouse3: 'Middle mouse', mouse4: 'Mouse back', mouse5: 'Mouse forward',
+  };
+
+  function keyName(event) {
+    if (/^Key[A-Z]$/.test(event.code)) return event.code.slice(3).toLowerCase();
+    if (/^Digit[0-9]$/.test(event.code)) return event.code.slice(5);
+    if (/^Numpad[0-9]$/.test(event.code)) return `num${event.code.slice(6)}`;
+    if (/^F([1-9]|1[0-9]|2[0-4])$/.test(event.code)) return event.code.toLowerCase();
+    return KEY_NAMES[event.code] || null;
+  }
+
+  function hotkeyLabel(value) {
+    if (!value) return 'Click to record';
+    return value.split('+').map(part => {
+      if (KEY_LABELS[part]) return KEY_LABELS[part];
+      if (/^(num|f)\d+$/.test(part)) return part.replace(/^num/, 'Numpad ').toUpperCase();
+      if (/^(up|down|left|right|insert|delete|home|end|enter|tab|space|backspace|pause)$/.test(part)) {
+        return part[0].toUpperCase() + part.slice(1);
+      }
+      return part;
+    }).join(' + ');
+  }
+
+  function showHotkey(input) {
+    input.textContent = hotkeyLabel(input.dataset.value);
+    input.classList.toggle('empty', !input.dataset.value);
+  }
+
+  function stopRecording() {
+    if (!recording) return;
+    recording.classList.remove('recording');
+    showHotkey(recording);
+    recording = null;
+  }
+
+  function recordHotkey(input, value) {
+    input.dataset.value = value;
+    input.removeAttribute('aria-invalid');
+    stopRecording();
+  }
+
+  function recordingModifiers(event) {
+    return [
+      event.ctrlKey ? 'ctrl' : '', event.altKey ? 'alt' : '',
+      event.shiftKey ? 'shift' : '', event.metaKey ? 'win' : '',
+    ].filter(Boolean);
+  }
 
   function node(tag, className, text) {
     const element = document.createElement(tag);
@@ -28,6 +97,7 @@
   }
 
   function showPage(name) {
+    stopRecording();
     document.querySelectorAll('.set-tab').forEach(button => {
       const active = button.dataset.page === name;
       button.classList.toggle('active', active);
@@ -62,6 +132,16 @@
         option.value = choice;
         input.append(option);
       });
+    } else if (field.kind === 'hotkey') {
+      input = node('button', 'hotkey-input');
+      input.type = 'button';
+      input.dataset.value = '';
+      input.addEventListener('click', () => {
+        stopRecording();
+        recording = input;
+        input.classList.add('recording');
+        input.textContent = 'Press a key or mouse button…';
+      });
     } else {
       input = node('input');
       input.type = field.kind === 'secret' ? 'password' : 'text';
@@ -73,6 +153,17 @@
     input.name = field.key;
     if (field.hint) input.setAttribute('aria-describedby', hint.id);
     control.append(input);
+    if (field.kind === 'hotkey') {
+      const clear = node('button', 'btn btn-outline hotkey-clear', 'Clear');
+      clear.type = 'button';
+      clear.setAttribute('aria-label', `Clear ${field.label.toLowerCase()}`);
+      clear.addEventListener('click', () => {
+        input.dataset.value = '';
+        input.removeAttribute('aria-invalid');
+        showHotkey(input);
+      });
+      control.append(clear);
+    }
     row.append(labels, control);
     controls.set(field.key, { field, input });
     return row;
@@ -88,10 +179,14 @@
   }
 
   function fillForm(config = state.config) {
+    stopRecording();
     for (const { field, input } of controls.values()) {
       const value = config[field.key];
       if (field.kind === 'bool') input.checked = Boolean(value);
-      else if (field.kind === 'list') input.value = Array.isArray(value) ? value.join(', ') : '';
+      else if (field.kind === 'hotkey') {
+        input.dataset.value = value ?? '';
+        showHotkey(input);
+      } else if (field.kind === 'list') input.value = Array.isArray(value) ? value.join(', ') : '';
       else input.value = value ?? '';
       input.removeAttribute('aria-invalid');
     }
@@ -110,6 +205,7 @@
     const raw = {};
     for (const { field, input } of controls.values()) {
       if (field.kind === 'bool') raw[field.key] = input.checked;
+      else if (field.kind === 'hotkey') raw[field.key] = input.dataset.value;
       else if (field.kind === 'list') raw[field.key] = input.value.split(',').map(part => part.trim()).filter(Boolean);
       else if (field.kind === 'int') {
         const text = input.value.trim();
@@ -127,6 +223,61 @@
     showPage(field.page);
     input.focus();
   }
+
+  window.addEventListener('keydown', event => {
+    if (!recording) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.isComposing || event.repeat) return;
+    const modifiers = recordingModifiers(event);
+    if (event.code === 'Escape' && modifiers.length === 0) {
+      stopRecording();
+      return;
+    }
+    if (MODIFIERS[event.code]) {
+      recording.textContent = hotkeyLabel([...modifiers, '…'].join('+'));
+      return;
+    }
+    const key = keyName(event);
+    if (!key) {
+      recording.textContent = 'Unsupported key — try another';
+      return;
+    }
+    recordHotkey(recording, [...modifiers, key].join('+'));
+  }, true);
+
+  window.addEventListener('keyup', event => {
+    if (!recording || !MODIFIERS[event.code]) return;
+    event.preventDefault();
+    event.stopPropagation();
+    recording.textContent = hotkeyLabel([...recordingModifiers(event), '…'].join('+'));
+  }, true);
+
+  window.addEventListener('pointerdown', event => {
+    if (!recording) {
+      suppressMouseAction = false;
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    suppressMouseAction = true;
+    if (event.button < 0 || event.button > 4) {
+      recording.textContent = 'Unsupported mouse button — try another';
+      return;
+    }
+    recordHotkey(recording, [...recordingModifiers(event), `mouse${event.button + 1}`].join('+'));
+  }, true);
+
+  ['click', 'auxclick', 'contextmenu'].forEach(type => {
+    window.addEventListener(type, event => {
+      if (!suppressMouseAction) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      suppressMouseAction = false;
+    }, true);
+  });
+  window.addEventListener('blur', stopRecording);
+  window.addEventListener('pagehide', stopRecording);
 
   document.querySelectorAll('.set-tab').forEach(button => {
     button.addEventListener('click', () => showPage(button.dataset.page));

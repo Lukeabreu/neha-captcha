@@ -1,5 +1,13 @@
 MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN = 1, 2, 4, 8
 
+_MOUSE_BUTTONS = {"mouse1": 0, "mouse2": 1, "mouse3": 2, "mouse4": 3, "mouse5": 4}
+
+
+def mouse_button_for(name: str) -> int | None:
+    """Zero-based HID button number, or None for a keyboard key."""
+    return _MOUSE_BUTTONS.get(name.strip().lower())
+
+
 _MODIFIERS = {
     "alt": MOD_ALT,
     "ctrl": MOD_CONTROL,
@@ -29,18 +37,17 @@ def scancode_for(character: str) -> tuple[int, bool] | None:
 
 
 _NAMED_KEYS = {
-    "ctrl": 0x11,
-    "control": 0x11,
-    "shift": 0x10,
-    "alt": 0x12,
-    "win": 0x5B,
-    "enter": 0x0D,
-    "esc": 0x1B,
-    "tab": 0x09,
-    "space": 0x20,
-    "backspace": 0x08,
-    "pause": 0x13,
-    "scrolllock": 0x91,
+    "ctrl": 0x11, "control": 0x11, "shift": 0x10, "alt": 0x12, "win": 0x5B,
+    "enter": 0x0D, "esc": 0x1B, "tab": 0x09, "space": 0x20, "backspace": 0x08,
+    "pause": 0x13, "scrolllock": 0x91, "capslock": 0x14, "printscreen": 0x2C,
+    "up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27,
+    "insert": 0x2D, "delete": 0x2E, "home": 0x24, "end": 0x23,
+    "pageup": 0x21, "pagedown": 0x22, "contextmenu": 0x5D, "numlock": 0x90,
+    "numadd": 0x6B, "numsubtract": 0x6D, "nummultiply": 0x6A,
+    "numdivide": 0x6F, "numdecimal": 0x6E, "numenter": 0x0D,
+    ";": 0xBA, "=": 0xBB, ",": 0xBC, "-": 0xBD, ".": 0xBE, "/": 0xBF,
+    "`": 0xC0, "[": 0xDB, "\\": 0xDC, "]": 0xDD, "'": 0xDE,
+    **{f"num{number}": 0x60 + number for number in range(10)},
 }
 
 
@@ -70,7 +77,8 @@ def parse_key_combo(text: str) -> tuple[str, ...]:
         if canonical not in {"ctrl", "shift", "alt", "win"} or canonical in seen:
             raise ValueError(f"unknown or repeated modifier '{name}'")
         seen.add(canonical)
-    virtual_key_for(key)
+    if mouse_button_for(key) is None:
+        virtual_key_for(key)
     return tuple(parts)
 
 

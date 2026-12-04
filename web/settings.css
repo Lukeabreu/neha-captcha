@@ -111,7 +111,22 @@ input[type="text"], input[type="password"], input:not([type]), select {
   font-size: 16px;
 }
 input:hover, select:hover { border-color: var(--muted); }
-input[aria-invalid="true"] { border-color: var(--warn); }
+input[aria-invalid="true"], .hotkey-input[aria-invalid="true"] { border-color: var(--warn); }
+.hotkey-input {
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  min-width: 240px;
+  min-height: 44px;
+  padding: 10px 13px;
+  font-size: 16px;
+  cursor: pointer;
+}
+.hotkey-input:hover { border-color: var(--muted); }
+.hotkey-input.empty { color: var(--muted); }
+.hotkey-input.recording { color: var(--fg); border-color: var(--brand); background: color-mix(in srgb, var(--brand) 10%, var(--panel)); }
+.hotkey-clear { min-height: 44px; }
 input.toggle {
   appearance: none;
   flex: none;
@@ -194,7 +209,7 @@ input.toggle:checked::before { transform: translateX(24px); }
   .set-main { padding: 28px; }
   .set-side { padding: 22px 12px; }
   .set-tab { font-size: 14px; padding: 12px; }
-  input[type="text"], input[type="password"], input:not([type]), select { min-width: 190px; }
+  input[type="text"], input[type="password"], input:not([type]), select, .hotkey-input { min-width: 190px; }
 }
 @media (max-width: 640px) {
   body { overflow: auto; }
@@ -209,7 +224,8 @@ input.toggle:checked::before { transform: translateX(24px); }
   .set-main { overflow: visible; padding: 24px 18px; }
   .set-row { align-items: flex-start; gap: 16px; }
   .control { max-width: 48%; }
-  input[type="text"], input[type="password"], input:not([type]), select { min-width: 0; width: 100%; }
+  input[type="text"], input[type="password"], input:not([type]), select, .hotkey-input { min-width: 0; width: 100%; }
+  .control:has(.hotkey-input) { flex-wrap: wrap; }
   .footer { flex-wrap: wrap; padding: 14px 18px; }
   .footer-note { display: none; }
 }

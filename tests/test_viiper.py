@@ -68,6 +68,28 @@ def test_function_and_lock_keys_have_hid_usages():
     assert client.keyboard == [(0, (0x68,)), (0, ()), (0, (0x47,)), (0, ())]
 
 
+def test_mouse_hotkey_uses_hid_buttons_without_keyboard_events():
+    inputs, client, _ = make_input()
+    inputs.key_combo("mouse4")
+    assert client.keyboard == []
+    assert client.mouse == [(0x08, 0, 0), (0, 0, 0)]
+
+
+def test_mouse_hotkey_can_include_keyboard_modifiers():
+    inputs, client, _ = make_input()
+    inputs.key_combo("ctrl", "shift", "mouse5")
+    assert client.keyboard == [(0x03, ()), (0, ())]
+    assert client.mouse == [(0x10, 0, 0), (0, 0, 0)]
+
+
+def test_navigation_and_numpad_keys_have_distinct_hid_usages():
+    inputs, client, _ = make_input()
+    inputs.key_combo("up")
+    inputs.key_combo("numenter")
+    inputs.key_combo("num0")
+    assert client.keyboard == [(0, (0x52,)), (0, ()), (0, (0x58,)), (0, ()), (0, (0x62,)), (0, ())]
+
+
 def test_scancode_typing_maps_ascii_and_shift_to_hid():
     inputs, client, _ = make_input()
     inputs.type_scancode("aA!?")

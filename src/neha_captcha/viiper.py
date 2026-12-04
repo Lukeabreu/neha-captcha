@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-from .keys import scancode_for, shift_for
+from .keys import mouse_button_for, scancode_for, shift_for
 
 _HOST = "127.0.0.1"
 _API_PORT = 3242
@@ -35,7 +35,14 @@ _NAMED_KEYS = {
     "shift": (0x02, 0), "alt": (0x04, 0), "win": (0x08, 0),
     "enter": (0, 0x28), "esc": (0, 0x29), "backspace": (0, 0x2A),
     "tab": (0, 0x2B), "space": (0, 0x2C), "scrolllock": (0, 0x47),
-    "pause": (0, 0x48),
+    "pause": (0, 0x48), "capslock": (0, 0x39), "printscreen": (0, 0x46),
+    "up": (0, 0x52), "down": (0, 0x51), "left": (0, 0x50), "right": (0, 0x4F),
+    "insert": (0, 0x49), "delete": (0, 0x4C), "home": (0, 0x4A), "end": (0, 0x4D),
+    "pageup": (0, 0x4B), "pagedown": (0, 0x4E), "contextmenu": (0, 0x65),
+    "numlock": (0, 0x53), "numadd": (0, 0x57), "numsubtract": (0, 0x56),
+    "nummultiply": (0, 0x55), "numdivide": (0, 0x54), "numdecimal": (0, 0x63),
+    "numenter": (0, 0x58),
+    **{f"num{number}": (0, 0x62 if number == 0 else 0x58 + number) for number in range(10)},
 }
 
 
@@ -307,19 +314,30 @@ class ViiperInput:
         self._sleep()
 
     def key_combo(self, *keys: str, hold_s: float = 0.0) -> None:
+        button = mouse_button_for(keys[-1]) if keys else None
+        key_names = keys[:-1] if button is not None else keys
         modifiers = 0
         usages = []
-        for key in keys:
+        for key in key_names:
             modifier, usage = _key(key)
             modifiers |= modifier
             if usage:
                 usages.append(usage)
+        keyboard_active = bool(modifiers or usages)
         try:
-            self._keys(modifiers, tuple(usages))
+            if keyboard_active:
+                self._keys(modifiers, tuple(usages))
+            if button is not None:
+                self._mouse_buttons(self._buttons | (1 << button))
             if hold_s > self._delay:
                 time.sleep(hold_s - self._delay)
         finally:
-            self._release_keys()
+            try:
+                if button is not None:
+                    self._mouse_buttons(self._buttons & ~(1 << button))
+            finally:
+                if keyboard_active:
+                    self._release_keys()
 
     def type_scancode(self, text: str) -> None:
         caps_lock = self.fallback.caps_lock()

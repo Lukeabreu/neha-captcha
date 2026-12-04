@@ -53,7 +53,7 @@ INPUT_FIELDS = (
     Field("key_delay_ms", "Key delay (ms)", "int"),
     Field("paste_settle_ms", "Paste settle (ms)", "int", "Raise it if the previous clipboard content gets pasted"),
     Field("hotkey", "Global hotkey", "text", "Brings the captcha window forward, for example ctrl+alt+c"),
-    Field("macro_hotkey", "Macro pause/resume key", "text", "Standard key or combo, like f13 or ctrl+alt+g; empty hides the macro button"),
+    Field("macro_hotkey", "Macro pause/resume key", "hotkey", "Click, then press a key/combo or mouse button; Esc cancels. Clear hides the macro button"),
 )
 UPDATE_FIELDS = (
     Field("update_check", "Check for updates", "bool", "Checks GitHub after startup and then every six hours"),
