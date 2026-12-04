@@ -29,6 +29,13 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
 
+      # The repo self-check in the test suite opens the settings window from dist/.
+      - name: Build the native settings shell
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          go build -C wails-settings -ldflags "-H windowsgui" -o ..\dist\neha-settings.exe .
+
       - name: Test
         run: python -m pytest -q -rs
 
@@ -73,11 +80,6 @@ jobs:
             throw "usbip-win2 checksum mismatch: $hash"
           }
 
-      - name: Build the native settings shell
-        working-directory: wails-settings
-        shell: pwsh
-        run: go build -ldflags "-H windowsgui" -o ..\vendor\neha-settings.exe .
-
       - name: Build exe
         run: >
           pyinstaller --noconfirm --onefile --windowed --name neha-captcha
@@ -89,7 +91,7 @@ jobs:
           --add-data "web;web"
           --add-data "vendor/VIIPER-LICENSE.txt;licenses"
           --add-binary "vendor/viiper.exe;."
-          --add-binary "vendor/neha-settings.exe;."
+          --add-binary "dist/neha-settings.exe;."
           --hidden-import pystray._win32
           run.py
 
