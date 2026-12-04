@@ -22,7 +22,6 @@ from neha_captcha.win32.input import Input, send_input_available
 from neha_captcha.win32.windows import (
     Windows,
     capture_window,
-    dark_title_bar,
     find_window_by_title,
     round_corners,
     set_dpi_aware,
@@ -226,19 +225,6 @@ def test_round_corners_is_harmless_on_any_window(tk_root):
     round_corners(int(top.wm_frame(), 16))
     pump(tk_root, 0.1)
     assert top.winfo_exists()
-
-
-def test_settings_window_opens_with_a_dark_title_bar_and_saves(tk_root):
-    from neha_captcha.settings import SettingsWindow
-
-    saved = []
-    settings = SettingsWindow(tk_root, Config(), saved.append, on_window=dark_title_bar)
-    pump(tk_root, 0.3)
-    assert find_window_by_title("neha-captcha settings")
-    settings.vars["relay"].set("focus")
-    settings.save()
-    pump(tk_root, 0.1)
-    assert saved[0].relay == "focus" and not find_window_by_title("neha-captcha settings")
 
 
 @pytest.fixture

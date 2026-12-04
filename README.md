@@ -320,9 +320,11 @@ button), `enter`, or `none`.
   <img src="docs/settings.png" alt="The settings window" width="1000">
 </p>
 
-Tray icon › **Settings** (or a double-click on the icon) opens the desktop settings. The sidebar
-organises General, Detection, Phone, Input, Updates, Logs and About; Logs can also copy or open the
-real desktop log. **Save changes** checks the values, writes `config.toml` and applies them at once:
+Tray icon › **Settings** (or a double-click on the icon) opens the settings in a standalone Edge
+app window (or the default browser if Edge is unavailable). The interface is HTML/CSS served only on
+localhost with a fresh private address. The sidebar organises General, Detection, Phone, Input,
+Updates, Logs and About; Logs can also copy or open the real desktop log. **Save changes** checks the
+values, writes `config.toml` and applies them at once:
 the panel, watcher and hotkey are rebuilt without restarting the app. An unacceptable value is named
 in the notice bar and nothing is saved until it is fixed.
 
@@ -401,6 +403,11 @@ the same GitHub release, runs it silently, closes the old app and lets the insta
 version. Nothing changes until you choose the update. The installer preserves `config.toml`, logs,
 paired phones and custom profiles. The portable exe and private repositories open the release page
 instead, so you can review and download the files yourself.
+
+The same flow is in **Settings › Updates**: **Check for update** makes an immediate check, even when
+periodic checks are off, and shows the current version, the result and release links. An installed
+copy shows **Install update**; a portable copy shows **Open release**. The **Check for updates** switch
+controls the automatic 20-second/six-hour checks.
 
 For a public repository no token is needed, and the check does not touch GitHub's REST API (which
 allows only 60 anonymous requests an hour per IP address and fails on shared networks): the
@@ -517,7 +524,7 @@ src/neha_captcha/
   push.py         asynchronous metadata-only ntfy alerts
   pairing.py      the QR pairing window
   panel.py        the visual Tk panel and Go to window button
-  settings.py     the settings window
+  settings.py     localhost settings API and standalone browser window
   theme.py        colours and type
   update.py       release check and installer download
   keys.py         scan codes, hotkey parsing
@@ -525,6 +532,7 @@ src/neha_captcha/
   win32/          SendInput, windows, clipboard, hotkey, sound (ctypes only)
 profiles/daeva/   the built-in profile
 web/index.html    browser client for the interactive view
+web/settings.*    HTML/CSS/JS for the desktop settings window
 installer/        Inno Setup script and installed-copy marker
 tests/            pytest; tests/test_win32.py runs only on Windows
 ```

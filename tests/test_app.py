@@ -273,7 +273,7 @@ def test_version_is_the_same_everywhere():
     import neha_captcha
 
     project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
-    assert project["version"] == neha_captcha.__version__ == "0.6.2"
+    assert project["version"] == neha_captcha.__version__ == "0.6.5"
 
 
 def test_only_an_installed_public_copy_can_run_the_updater(tmp_path):
@@ -346,6 +346,20 @@ def test_pump_opens_settings_on_request():
     opened = []
     pump = ActionPump(actions, FakeController(), logging.getLogger("t"), on_settings=lambda: opened.append(1))
     assert pump.process() is True and opened == [1]
+
+
+def test_pump_applies_web_settings_and_pairing_on_the_ui_thread():
+    saved = []
+    paired = []
+    actions = queue.Queue()
+    cfg = Config(relay="focus")
+    actions.put(("settings_save", cfg))
+    actions.put(("pair", None))
+    pump = ActionPump(
+        actions, FakeController(), logging.getLogger("t"),
+        on_settings_save=saved.append, on_pair=lambda: paired.append(True),
+    )
+    assert pump.process() is True and saved == [cfg] and paired == [True]
 
 
 def test_pump_uses_the_controller_it_currently_has():

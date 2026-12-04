@@ -1,18 +1,39 @@
 import dataclasses
+import json
+import urllib.error
+import urllib.request
 
 import pytest
 
-from neha_captcha import theme
+from neha_captcha import __version__
 from neha_captcha.config import Config
-from neha_captcha.panel import FlatButton
 from neha_captcha.settings import FIELDS, SettingsWindow
+from neha_captcha.update import Release
 
 
-def open_settings(tk_root, cfg=Config()):
+def make_settings(cfg=Config(), on_pair=None, log_path=None, **options):
     saved = []
-    window = SettingsWindow(tk_root, cfg, saved.append)
-    tk_root.update()
+    window = SettingsWindow(cfg, saved.append, on_pair=on_pair, log_path=log_path, web_dir=None, **options)
     return window, saved
+
+
+def request(window, path="", body=None, host=None):
+    headers = {"Host": host} if host else {}
+    data = json.dumps(body).encode() if body is not None else None
+    if data:
+        headers["Content-Type"] = "application/json"
+    return urllib.request.urlopen(urllib.request.Request(window.url + path, data=data, headers=headers), timeout=3)
+
+
+def post(window, path, body):
+    return request(window, path, body)
+
+
+@pytest.fixture
+def settings():
+    window, saved = make_settings()
+    yield window, saved
+    window.cancel()
 
 
 def test_every_setting_has_a_control_and_nothing_else_does():
@@ -30,130 +51,205 @@ def test_choice_fields_offer_exactly_the_allowed_values():
     }
 
 
-def test_controls_start_with_the_current_values(tk_root):
+def test_state_contains_the_current_values_and_field_metadata():
     cfg = Config(interval_ms=250, relay="type", profiles=("daeva", "x"), debug=True, window_title="Game")
-    window, _ = open_settings(tk_root, cfg)
-    assert window.vars["interval_ms"].get() == "250" and window.vars["relay"].get() == "type"
-    assert window.vars["profiles"].get() == "daeva, x" and window.vars["debug"].get() is True
-    assert window.vars["window_title"].get() == "Game"
+    window, _ = make_settings(cfg)
+    try:
+        with request(window, "api/state") as response:
+            state = json.load(response)
+        assert state["version"] == __version__
+        assert state["config"]["interval_ms"] == 250 and state["config"]["relay"] == "type"
+        assert state["config"]["profiles"] == ["daeva", "x"]
+        assert state["config"]["debug"] is True and state["config"]["window_title"] == "Game"
+        assert {field["key"] for field in state["fields"]} == {field.key for field in FIELDS}
+    finally:
+        window.cancel()
 
 
-def test_save_without_changes_returns_the_same_config(tk_root):
-    cfg = Config(profiles=("daeva",), sound_file="C:\\x.wav", github_token="t")
-    window, saved = open_settings(tk_root, cfg)
-    window.save()
-    assert saved == [cfg] and not window.is_open
+def test_save_without_changes_returns_the_same_config(settings):
+    window, saved = settings
+    with request(window, "api/state") as response:
+        raw = json.load(response)["config"]
+    with post(window, "api/save", raw) as response:
+        assert response.status == 200 and json.load(response)["ok"] is True
+    assert saved == [Config()]
 
 
-def test_save_returns_the_edited_values(tk_root):
-    window, saved = open_settings(tk_root)
-    window.vars["capture"].set("window")
-    window.vars["window_title"].set("  AION2  ")
-    window.vars["interval_ms"].set(" 300 ")
-    window.vars["profiles"].set("daeva ,  other,")
-    window.vars["update_check"].set(False)
-    window.vars["interactive_view"].set(True)
-    window.save()
+def test_save_returns_the_edited_values(settings):
+    window, saved = settings
+    raw = dataclasses.asdict(Config())
+    raw.update(capture="window", window_title="  AION2  ", interval_ms=300, profiles="ignored")
+    raw["profiles"] = ["daeva", "other"]
+    raw["update_check"] = False
+    raw["interactive_view"] = True
+    with post(window, "api/save", raw):
+        pass
     cfg = saved[0]
     assert (cfg.capture, cfg.window_title, cfg.interval_ms) == ("window", "AION2", 300)
-    assert cfg.profiles == ("daeva", "other") and cfg.update_check is False
-    assert cfg.interactive_view is True
+    assert cfg.profiles == ("daeva", "other") and cfg.update_check is False and cfg.interactive_view is True
 
 
 @pytest.mark.parametrize(
     "key,value,mention",
     [("interval_ms", "fast", "interval_ms"), ("interval_ms", "10", "interval_ms"), ("key_delay_ms", "-1", "key_delay_ms"), ("hotkey", "ctrl+", "hotkey"), ("macro_hotkey", "g2", "macro_hotkey")],
 )
-def test_an_invalid_value_is_reported_and_nothing_is_saved(tk_root, key, value, mention):
-    window, saved = open_settings(tk_root)
-    window.vars[key].set(value)
-    window.save()
-    assert saved == [] and window.is_open and mention in window.error.cget("text")
+def test_an_invalid_value_is_reported_and_nothing_is_saved(settings, key, value, mention):
+    window, saved = settings
+    raw = dataclasses.asdict(Config())
+    raw[key] = value
+    with pytest.raises(urllib.error.HTTPError) as failure:
+        post(window, "api/save", raw)
+    assert failure.value.code == 422 and mention in failure.value.read().decode()
+    assert saved == [] and window.is_open
 
 
-def test_window_capture_needs_a_title(tk_root):
-    window, saved = open_settings(tk_root)
-    window.vars["capture"].set("window")
-    window.save()
-    assert saved == [] and "window_title" in window.error.cget("text")
+def test_window_capture_needs_a_title(settings):
+    window, saved = settings
+    raw = dataclasses.asdict(Config(capture="window"))
+    with pytest.raises(urllib.error.HTTPError) as failure:
+        post(window, "api/save", raw)
+    assert failure.value.code == 422 and "window_title" in failure.value.read().decode()
+    assert saved == []
 
 
-def test_cancel_saves_nothing_and_closes(tk_root):
-    window, saved = open_settings(tk_root)
-    window.vars["relay"].set("focus")
+def test_cancel_stops_the_local_server():
+    window, _ = make_settings()
     window.cancel()
-    assert saved == [] and not window.is_open
+    assert not window.is_open
+    with pytest.raises(urllib.error.URLError):
+        request(window)
 
 
-def test_the_token_is_masked(tk_root):
-    window, _ = open_settings(tk_root, Config(github_token="secret"))
-    assert window.entries["github_token"].cget("show") != ""
+def test_the_page_uses_the_reference_theme(settings):
+    window, _ = settings
+    with request(window, "settings.css") as response:
+        css = response.read().decode()
+    assert "--bg: #000000" in css and "--brand: #8b7bff" in css
+    assert "border-radius: 10px" in css and "input.toggle" in css
 
 
-def test_the_window_uses_the_theme(tk_root):
-    window, _ = open_settings(tk_root)
-    assert window.window.cget("bg") == theme.BG and window.save_button.cget("bg") == theme.BRAND
+def test_secret_fields_become_password_controls(settings):
+    window, _ = settings
+    with request(window, "settings.js") as response:
+        javascript = response.read().decode()
+    assert "field.kind === 'secret' ? 'password'" in javascript
 
 
-def _buttons(window):
-    found = []
-
-    def walk(widget):
-        for child in widget.winfo_children():
-            if isinstance(child, FlatButton):
-                found.append(child)
-            walk(child)
-
-    walk(window.window)
-    return found
-
-
-def test_pair_button_calls_the_callback_without_saving(tk_root):
+def test_pair_button_calls_the_callback_without_saving():
     pairs = []
-    window = SettingsWindow(tk_root, Config(), lambda cfg: None, on_pair=lambda: pairs.append(1))
-    tk_root.update()
-    button = next(b for b in _buttons(window) if b.cget("text") == theme.eyebrow("pair phone"))
-    button.invoke()
-    assert pairs == [1] and window.is_open
+    window, saved = make_settings(on_pair=lambda: pairs.append(1))
+    try:
+        with post(window, "api/pair", {}) as response:
+            assert json.load(response)["ok"] is True
+        assert pairs == [1] and saved == [] and window.is_open
+    finally:
+        window.cancel()
 
 
-def test_no_pair_button_without_a_callback(tk_root):
-    window, _ = open_settings(tk_root)
-    assert all("pair" not in b.cget("text").lower() for b in _buttons(window))
+def test_pair_is_unavailable_without_a_callback(settings):
+    window, _ = settings
+    with pytest.raises(urllib.error.HTTPError) as failure:
+        post(window, "api/pair", {})
+    assert failure.value.code == 409
 
 
-def test_sidebar_switches_pages_and_marks_the_active_item(tk_root):
-    window, _ = open_settings(tk_root)
-    window.show_page("updates")
-    tk_root.update()
-    assert window.current_page == "updates" and window.nav["updates"].active is True
-    assert window.nav["general"].active is False
-    assert window.pages["updates"].winfo_ismapped() and not window.pages["general"].winfo_ismapped()
-
-
-def test_logs_page_reads_the_real_log(tk_root, tmp_path):
+def test_state_reads_the_real_log(tmp_path):
     path = tmp_path / "neha-captcha.log"
     path.write_text("first line\nselfcheck ok\n")
-    window = SettingsWindow(tk_root, Config(), lambda cfg: None, log_path=path)
-    window.show_page("logs")
-    tk_root.update()
-    assert "selfcheck ok" in window.log_text.get("1.0", "end")
+    window, _ = make_settings(log_path=path)
+    try:
+        with request(window, "api/state") as response:
+            state = json.load(response)
+        assert "selfcheck ok" in state["log"] and state["logPath"] == str(path)
+    finally:
+        window.cancel()
 
 
-def test_switch_control_updates_the_existing_boolean_variable(tk_root):
-    from neha_captcha.settings import Switch
+def test_nonlocal_hosts_and_unknown_addresses_are_refused(settings):
+    window, _ = settings
+    with pytest.raises(urllib.error.HTTPError) as forbidden:
+        request(window, host="attacker.example")
+    assert forbidden.value.code == 403
+    forbidden.value.close()
+    with urllib.request.urlopen(window.url, timeout=3) as response:
+        prefix = response.url.rstrip("/")
+    with pytest.raises(urllib.error.HTTPError) as missing:
+        urllib.request.urlopen(prefix + "-wrong/", timeout=3)
+    assert missing.value.code == 404
+    missing.value.close()
 
-    window, saved = open_settings(tk_root)
-    assert window.vars["debug"].get() is False
 
-    def find_switch(widget):
-        if isinstance(widget, Switch):
-            return widget
-        for child in widget.winfo_children():
-            found = find_switch(child)
-            if found is not None:
-                return found
+def test_page_has_csp_and_no_sensitive_referrer(settings):
+    window, _ = settings
+    with request(window) as response:
+        html = response.read().decode()
+        assert response.headers["Referrer-Policy"] == "no-referrer"
+        assert "default-src 'self'" in response.headers["Content-Security-Policy"]
+    assert "NEHA CAPTCHA" in html and 'data-page="updates"' in html and 'id="settings-form"' in html
 
-    find_switch(window.pages["logs"].content).toggle()
-    window.save()
-    assert saved[0].debug is True
+
+def test_malformed_json_is_rejected(settings):
+    window, _ = settings
+    req = urllib.request.Request(window.url + "api/save", data=b"{", headers={"Content-Type": "application/json"})
+    with pytest.raises(urllib.error.HTTPError) as failure:
+        urllib.request.urlopen(req, timeout=3)
+    assert failure.value.code == 400
+
+
+def test_update_check_reports_when_current():
+    window, _ = make_settings(on_check_update=lambda: None)
+    try:
+        with post(window, "api/update/check", {}) as response:
+            result = json.load(response)
+        assert result["status"] == "current" and result["current"] == __version__
+    finally:
+        window.cancel()
+
+
+def test_update_check_offers_and_installs_a_release_for_an_installed_copy():
+    release = Release("v99.0.0", "https://github.com/a/b/releases/tag/v99.0.0")
+    installed = []
+    window, _ = make_settings(
+        on_check_update=lambda: release,
+        on_install_update=installed.append,
+        can_install_update=lambda: True,
+    )
+    try:
+        with post(window, "api/update/check", {}) as response:
+            result = json.load(response)
+        assert result["status"] == "available" and result["release"]["version"] == "v99.0.0"
+        assert result["canInstall"] is True
+        with post(window, "api/update/install", {}) as response:
+            assert json.load(response)["status"] == "installing"
+        assert installed == [release]
+    finally:
+        window.cancel()
+
+
+def test_a_portable_update_opens_the_release_page(monkeypatch):
+    release = Release("v99.0.0", "https://github.com/a/b/releases/tag/v99.0.0")
+    opened = []
+    monkeypatch.setattr("neha_captcha.settings.webbrowser.open", opened.append)
+    window, _ = make_settings(on_check_update=lambda: release)
+    try:
+        post(window, "api/update/check", {}).close()
+        with post(window, "api/update/install", {}) as response:
+            assert json.load(response)["status"] == "opened"
+        assert opened == [release.url]
+    finally:
+        window.cancel()
+
+
+def test_update_failures_are_reported_without_affecting_settings(settings):
+    window, saved = settings
+
+    def unavailable():
+        raise RuntimeError("GitHub is offline")
+
+    window._on_check_update = unavailable
+    with pytest.raises(urllib.error.HTTPError) as failure:
+        post(window, "api/update/check", {})
+    assert failure.value.code == 502 and b"offline" in failure.value.read()
+    with pytest.raises(urllib.error.HTTPError) as missing:
+        post(window, "api/update/install", {})
+    assert missing.value.code == 409 and saved == []

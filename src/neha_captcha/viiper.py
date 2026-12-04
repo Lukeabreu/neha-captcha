@@ -252,6 +252,10 @@ class ViiperInput:
         self._delay = key_delay_ms / 1000
         self._buttons = 0
 
+    def set_key_delay(self, key_delay_ms: int) -> None:
+        self._delay = key_delay_ms / 1000
+        self.fallback.set_key_delay(key_delay_ms)
+
     def cursor_pos(self) -> tuple[int, int]:
         return self.fallback.cursor_pos()
 

@@ -88,6 +88,9 @@ class Input:
     def __init__(self, key_delay_ms: int = 30) -> None:
         self._delay = key_delay_ms / 1000
 
+    def set_key_delay(self, key_delay_ms: int) -> None:
+        self._delay = key_delay_ms / 1000
+
     def cursor_pos(self) -> tuple[int, int]:
         point = wintypes.POINT()
         user32.GetCursorPos(ctypes.byref(point))

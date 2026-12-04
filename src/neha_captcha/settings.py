@@ -1,14 +1,19 @@
+import json
 import os
-import tkinter as tk
+import secrets
+import subprocess
+import sys
+import threading
 import webbrowser
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from tkinter import filedialog
+from urllib.parse import urlsplit
 
-from . import __version__, theme
+from . import __version__
 from .config import CHOICES, Config, validate_values
-from .panel import FlatButton
+from .update import Release
 
 
 @dataclass(frozen=True)
@@ -31,7 +36,7 @@ DETECTION_FIELDS = (
     Field("profiles", "Profiles", "list", "Comma separated; empty watches every bundled and custom profile"),
 )
 GENERAL_FIELDS = (
-    Field("sound_file", "Alert sound", "file", "A .wav file; empty uses the built-in alert"),
+    Field("sound_file", "Alert sound", "file", "Full path to a .wav file; empty uses the built-in alert"),
     Field("sound_repeat_s", "Repeat alert every (s)", "int", "0 plays the alert only once"),
 )
 PHONE_FIELDS = (
@@ -54,456 +59,272 @@ UPDATE_FIELDS = (
     Field("update_repo", "Repository", "text", "owner/name"),
     Field("github_token", "GitHub token", "secret", "Only for a private repository"),
 )
-FIELDS: tuple[Field, ...] = DETECTION_FIELDS + GENERAL_FIELDS + PHONE_FIELDS + INPUT_FIELDS + UPDATE_FIELDS + (
-    Field("debug", "Debug mode", "bool", "Log match scores and save the last captured frame for each profile"),
-)
+DEBUG_FIELD = Field("debug", "Debug mode", "bool", "Log match scores and save the last captured frame for each profile")
+FIELDS: tuple[Field, ...] = DETECTION_FIELDS + GENERAL_FIELDS + PHONE_FIELDS + INPUT_FIELDS + UPDATE_FIELDS + (DEBUG_FIELD,)
+FIELD_PAGES = {
+    **{field.key: "general" for field in GENERAL_FIELDS},
+    **{field.key: "detection" for field in DETECTION_FIELDS},
+    **{field.key: "phone" for field in PHONE_FIELDS},
+    **{field.key: "input" for field in INPUT_FIELDS},
+    **{field.key: "updates" for field in UPDATE_FIELDS},
+    "debug": "logs",
+}
 
 
-class Switch(tk.Canvas):
-    def __init__(self, parent: tk.Misc, variable: tk.BooleanVar) -> None:
-        super().__init__(
-            parent, width=52, height=28, bg=theme.BG, bd=0, highlightthickness=1,
-            highlightbackground=theme.BG, cursor="hand2",
-        )
-        self.variable = variable
-        self.bind("<Button-1>", lambda event: self.toggle())
-        self.bind("<Return>", lambda event: self.toggle())
-        self.bind("<space>", lambda event: self.toggle())
-        self.bind("<FocusIn>", lambda event: self.config(highlightbackground=theme.BRAND))
-        self.bind("<FocusOut>", lambda event: self.config(highlightbackground=theme.BG))
-        variable.trace_add("write", lambda *args: self._draw())
-        self._draw()
-
-    def toggle(self) -> str:
-        self.variable.set(not bool(self.variable.get()))
-        return "break"
-
-    def _draw(self) -> None:
-        self.delete("all")
-        on = bool(self.variable.get())
-        self.create_oval(0, 0, 28, 28, fill=theme.BRAND if on else theme.PANEL_2, outline="")
-        self.create_rectangle(14, 0, 38, 28, fill=theme.BRAND if on else theme.PANEL_2, outline="")
-        self.create_oval(24, 0, 52, 28, fill=theme.BRAND if on else theme.PANEL_2, outline=theme.BORDER)
-        x = 27 if on else 3
-        self.create_oval(x, 3, x + 22, 25, fill="#ffffff", outline="")
-
-
-class NavButton(tk.Canvas):
-    def __init__(self, parent: tk.Misc, key: str, label: str, icon: str, command: Callable[[str], None]) -> None:
-        super().__init__(parent, width=190, height=46, bg=theme.BG, bd=0, highlightthickness=0, cursor="hand2")
-        self.key = key
-        self.label = label
-        self.icon = icon
-        self.command = command
-        self.active = False
-        self.hovered = False
-        self.bind("<Button-1>", lambda event: self.command(self.key))
-        self.bind("<Return>", lambda event: self.command(self.key))
-        self.bind("<Enter>", self._enter)
-        self.bind("<Leave>", self._leave)
-        self._draw()
-
-    def set_active(self, active: bool) -> None:
-        self.active = active
-        self._draw()
-
-    def _enter(self, event) -> None:
-        self.hovered = True
-        self._draw()
-
-    def _leave(self, event) -> None:
-        self.hovered = False
-        self._draw()
-
-    def _draw(self) -> None:
-        self.delete("all")
-        background = theme.NAV_ACTIVE if self.active else theme.PANEL if self.hovered else theme.BG
-        if self.active or self.hovered:
-            points = (10, 0, 180, 0, 190, 0, 190, 10, 190, 36, 190, 46, 180, 46,
-                      10, 46, 0, 46, 0, 36, 0, 10, 0, 0, 10, 0)
-            self.create_polygon(points, smooth=True, splinesteps=36, fill=background, outline="")
-        colour = theme.BRAND if self.active else theme.FG
-        self._icon(colour)
-        self.create_text(48, 23, text=self.label, fill=colour, font=(theme.FONT, 11), anchor="w")
-
-    def _icon(self, colour: str) -> None:
-        if self.icon == "home":
-            self.create_line(14, 22, 25, 12, 36, 22, fill=colour, width=2)
-            self.create_rectangle(17, 21, 33, 34, outline=colour, width=2)
-        elif self.icon == "detect":
-            self.create_oval(15, 13, 35, 33, outline=colour, width=2)
-            self.create_oval(22, 20, 28, 26, outline=colour, width=2)
-            self.create_line(25, 10, 25, 15, 25, 31, 25, 36, 12, 23, 17, 23, 33, 23, 38, 23, fill=colour, width=1)
-        elif self.icon == "phone":
-            self.create_rectangle(17, 10, 33, 36, outline=colour, width=2)
-            self.create_line(22, 32, 28, 32, fill=colour, width=2)
-        elif self.icon == "input":
-            self.create_rectangle(10, 15, 40, 32, outline=colour, width=2)
-            for y in (20, 25):
-                for x in (16, 23, 30):
-                    self.create_rectangle(x, y, x + 2, y + 2, fill=colour, outline="")
-        elif self.icon == "updates":
-            self.create_arc(13, 11, 37, 35, start=35, extent=285, style="arc", outline=colour, width=2)
-            self.create_line(33, 10, 38, 15, 31, 17, fill=colour, width=2)
-        elif self.icon == "logs":
-            self.create_rectangle(15, 10, 35, 36, outline=colour, width=2)
-            self.create_line(20, 18, 30, 18, 20, 24, 30, 24, 20, 30, 27, 30, fill=colour, width=1)
-        else:
-            self.create_oval(13, 11, 37, 35, outline=colour, width=2)
-            self.create_text(25, 24, text="i", fill=colour, font=(theme.FONT, 13, "bold"))
-
-
-class ScrollablePage(tk.Frame):
-    def __init__(self, parent: tk.Misc, title: str) -> None:
-        super().__init__(parent, bg=theme.BG)
-        self.canvas = tk.Canvas(self, bg=theme.BG, bd=0, highlightthickness=0)
-        self.scrollbar = tk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
-        self.canvas.configure(yscrollcommand=self._scroll)
-        self.canvas.pack(side="left", fill="both", expand=True)
-        self.content = tk.Frame(self.canvas, bg=theme.BG, padx=38, pady=30)
-        self.window_id = self.canvas.create_window((0, 0), window=self.content, anchor="nw")
-        self.content.bind("<Configure>", self._content_resized)
-        self.canvas.bind("<Configure>", self._canvas_resized)
-        tk.Label(
-            self.content, text=title, bg=theme.BG, fg=theme.FG,
-            font=(theme.FONT, 22, "bold"), anchor="w",
-        ).pack(fill="x", pady=(0, 20))
-
-    def _content_resized(self, event) -> None:
-        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
-
-    def _scroll(self, first: str, last: str) -> None:
-        self.scrollbar.set(first, last)
-        if float(first) <= 0 and float(last) >= 1:
-            self.scrollbar.pack_forget()
-        elif not self.scrollbar.winfo_ismapped():
-            self.scrollbar.pack(side="right", fill="y")
-
-    def _canvas_resized(self, event) -> None:
-        self.canvas.itemconfigure(self.window_id, width=event.width)
-
-    def activate(self) -> None:
-        self.canvas.bind_all("<MouseWheel>", self._wheel)
-        self.canvas.bind_all("<Button-4>", self._wheel)
-        self.canvas.bind_all("<Button-5>", self._wheel)
-
-    def deactivate(self) -> None:
-        for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
-            self.canvas.unbind_all(sequence)
-
-    def _wheel(self, event) -> str:
-        direction = -1 if getattr(event, "num", None) == 4 or getattr(event, "delta", 0) > 0 else 1
-        self.canvas.yview_scroll(direction, "units")
-        return "break"
+def _open_app_window(url: str) -> None:
+    if sys.platform == "win32":
+        candidates = []
+        for variable in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+            base = os.environ.get(variable)
+            if base:
+                candidates.append(Path(base) / "Microsoft" / "Edge" / "Application" / "msedge.exe")
+        for executable in candidates:
+            if executable.is_file():
+                subprocess.Popen([str(executable), f"--app={url}", "--new-window"])
+                return
+    webbrowser.open(url)
 
 
 class SettingsWindow:
     def __init__(
         self,
-        root: tk.Misc,
         cfg: Config,
         on_save: Callable[[Config], None],
-        on_window: Callable[[int], None] | None = None,
         on_pair: Callable[[], None] | None = None,
         log_path: Path | None = None,
+        web_dir: Path | None = None,
+        on_check_update: Callable[[], Release | None] | None = None,
+        on_install_update: Callable[[Release], None] | None = None,
+        can_install_update: Callable[[], bool] = lambda: False,
     ) -> None:
+        self.cfg = cfg
         self._on_save = on_save
         self._on_pair = on_pair
         self.log_path = log_path
-        self.vars: dict[str, tk.Variable] = {}
-        self.entries: dict[str, tk.Entry] = {}
-        self.pages: dict[str, ScrollablePage] = {}
-        self.nav: dict[str, NavButton] = {}
+        self.web_dir = web_dir or Path("web")
+        self._on_check_update = on_check_update
+        self._on_install_update = on_install_update
+        self._can_install_update = can_install_update
+        self._release: Release | None = None
         self.is_open = True
-        self.current_page = "general"
-
-        self.window = tk.Toplevel(root, bg=theme.BG)
-        self.window.title("neha-captcha settings")
-        self.window.minsize(900, 620)
-        self.window.protocol("WM_DELETE_WINDOW", self.cancel)
-        self.window.bind("<Escape>", lambda event: self.cancel())
-
-        self._header()
-        self._notice()
-        body = tk.Frame(self.window, bg=theme.BG)
-        body.pack(fill="both", expand=True)
-        sidebar = tk.Frame(body, bg=theme.BG, width=220, padx=16, pady=20)
-        sidebar.pack(side="left", fill="y")
-        sidebar.pack_propagate(False)
-        tk.Frame(body, bg=theme.BORDER, width=1).pack(side="left", fill="y")
-        main = tk.Frame(body, bg=theme.BG)
-        main.pack(side="left", fill="both", expand=True)
-
-        for key, label, icon in (
-            ("general", "General", "home"),
-            ("detection", "Detection", "detect"),
-            ("phone", "Phone", "phone"),
-            ("input", "Input", "input"),
-            ("updates", "Updates", "updates"),
-            ("logs", "Logs", "logs"),
-            ("about", "About", "about"),
-        ):
-            button = NavButton(sidebar, key, label, icon, self.show_page)
-            button.pack(fill="x", pady=3)
-            self.nav[key] = button
-
-        self._general_page(main, cfg)
-        self._fields_page(main, "detection", "Detection", DETECTION_FIELDS, cfg)
-        self._fields_page(main, "phone", "Phone", PHONE_FIELDS, cfg)
-        self._pair_row(self.pages["phone"].content)
-        self._fields_page(main, "input", "Input & relay", INPUT_FIELDS, cfg)
-        self._fields_page(main, "updates", "Updates", UPDATE_FIELDS, cfg)
-        self._logs_page(main, cfg)
-        self._about_page(main)
-        self._footer()
-        self.show_page("general")
-
-        width = min(1100, max(900, self.window.winfo_screenwidth() - 80))
-        height = min(780, max(620, self.window.winfo_screenheight() - 100))
-        self.window.update_idletasks()
-        x = (self.window.winfo_screenwidth() - width) // 2
-        y = (self.window.winfo_screenheight() - height) // 3
-        self.window.geometry(f"{width}x{height}+{max(x, 0)}+{max(y, 0)}")
-        if on_window is not None:
-            on_window(int(self.window.wm_frame(), 16))
-
-    def _header(self) -> None:
-        header = tk.Frame(self.window, bg=theme.BG, padx=28, pady=18)
-        header.pack(fill="x")
-        tk.Label(
-            header, text="NEHA CAPTCHA", bg=theme.BG, fg=theme.FG,
-            font=(theme.FONT, 20, "bold"), anchor="w",
-        ).pack(side="left")
-        status = tk.Label(
-            header, text="●  Watching for captcha", bg=theme.BG, fg=theme.MUTED,
-            font=(theme.FONT, 10), anchor="w",
-        )
-        status.pack(side="left", padx=30)
-        version = tk.Label(
-            header, text=f"DESKTOP  ·  v{__version__}", bg=theme.PANEL, fg=theme.FG,
-            font=(theme.FONT, 9, "bold"), padx=14, pady=7,
-        )
-        version.pack(side="right")
-
-    def _notice(self) -> None:
-        frame = tk.Frame(self.window, bg=theme.PANEL, padx=16, pady=10)
-        frame.pack(fill="x", padx=28, pady=(0, 1))
-        self._note = "Changes apply as soon as you save."
-        self.error = tk.Label(
-            frame, text=self._note, bg=theme.PANEL, fg=theme.MUTED,
-            font=(theme.FONT, 9), anchor="w", justify="left",
-        )
-        self.error.pack(side="left", fill="x", expand=True)
-
-    def _footer(self) -> None:
-        footer = tk.Frame(self.window, bg=theme.BG, padx=28, pady=16)
-        footer.pack(fill="x", side="bottom")
-        tk.Frame(footer, bg=theme.BORDER, height=1).pack(fill="x", pady=(0, 14))
-        buttons = tk.Frame(footer, bg=theme.BG)
-        buttons.pack(side="right")
-        self.cancel_button = FlatButton(buttons, "cancel", self.cancel, primary=False)
-        self.cancel_button.pack(side="left", ipady=7, padx=(0, 10))
-        self.save_button = FlatButton(buttons, "save changes", self.save)
-        self.save_button.pack(side="left", ipady=7)
-
-    def _new_page(self, parent: tk.Misc, key: str, title: str) -> ScrollablePage:
-        page = ScrollablePage(parent, title)
-        self.pages[key] = page
-        return page
-
-    def _general_page(self, parent: tk.Misc, cfg: Config) -> None:
-        page = self._new_page(parent, "general", "General Settings")
-        tk.Label(
-            page.content, text="Desktop alerts and remote captcha handling.",
-            bg=theme.BG, fg=theme.MUTED, font=(theme.FONT, 10), anchor="w",
-        ).pack(fill="x", pady=(0, 12))
-        for field in GENERAL_FIELDS:
-            self._row(page.content, field, getattr(cfg, field.key))
-
-    def _fields_page(self, parent: tk.Misc, key: str, title: str, fields: tuple[Field, ...], cfg: Config) -> None:
-        page = self._new_page(parent, key, title)
-        for field in fields:
-            self._row(page.content, field, getattr(cfg, field.key))
-
-    def _logs_page(self, parent: tk.Misc, cfg: Config) -> None:
-        page = self._new_page(parent, "logs", "Logs")
-        self._row(page.content, FIELDS[-1], cfg.debug)
-        self.log_text = tk.Text(
-            page.content, height=20, wrap="word", bg=theme.PANEL, fg=theme.FG,
-            insertbackground=theme.FG, relief="flat", bd=0, font=(theme.MONO, 9),
-            highlightthickness=1, highlightbackground=theme.BORDER, padx=12, pady=12,
-        )
-        self.log_text.pack(fill="both", expand=True, pady=(12, 16))
-        buttons = tk.Frame(page.content, bg=theme.BG)
-        buttons.pack(fill="x")
-        FlatButton(buttons, "copy", self._copy_log, primary=False).pack(side="left", ipady=6)
-        FlatButton(buttons, "open log file", self._open_log, primary=False).pack(side="left", padx=10, ipady=6)
-        path = str(self.log_path) if self.log_path is not None else "Log is available in the desktop app"
-        tk.Label(buttons, text=path, bg=theme.BG, fg=theme.MUTED, font=(theme.FONT, 8), anchor="w").pack(side="left")
-
-    def _about_page(self, parent: tk.Misc) -> None:
-        page = self._new_page(parent, "about", "About")
-        for title, subtitle in (
-            ("Neha Captcha", "Notices the captcha, alerts you and shows a live picture on desktop and phone"),
-            ("Version", f"v{__version__}"),
-            ("Source and releases", "github.com/Lukeabreu/neha-captcha"),
-        ):
-            row = tk.Frame(page.content, bg=theme.BG)
-            row.pack(fill="x", pady=12)
-            labels = tk.Frame(row, bg=theme.BG)
-            labels.pack(side="left", fill="x", expand=True)
-            tk.Label(labels, text=title, bg=theme.BG, fg=theme.FG, font=(theme.FONT, 11), anchor="w").pack(fill="x")
-            tk.Label(labels, text=subtitle, bg=theme.BG, fg=theme.MUTED, font=(theme.FONT, 9), anchor="w").pack(fill="x")
-        FlatButton(
-            page.content, "open github", lambda: webbrowser.open("https://github.com/Lukeabreu/neha-captcha"), primary=False,
-        ).pack(anchor="e", ipady=6)
-
-    def _pair_row(self, parent: tk.Frame) -> None:
-        if self._on_pair is None:
-            return
-        row = tk.Frame(parent, bg=theme.BG)
-        row.pack(fill="x", pady=10)
-        labels = tk.Frame(row, bg=theme.BG)
-        labels.pack(side="left", fill="x", expand=True)
-        tk.Label(labels, text="Pair phone", bg=theme.BG, fg=theme.FG, font=(theme.FONT, 11), anchor="w").pack(fill="x")
-        tk.Label(
-            labels, text="Shows a QR code, valid for five minutes; pairing needs no save",
-            bg=theme.BG, fg=theme.MUTED, font=(theme.FONT, 9), anchor="w", wraplength=520, justify="left",
-        ).pack(fill="x")
-        FlatButton(row, "pair phone", self._on_pair, primary=False).pack(side="right", ipady=5)
-
-    def _row(self, parent: tk.Frame, field: Field, value: object) -> None:
-        row = tk.Frame(parent, bg=theme.BG)
-        row.pack(fill="x", pady=9)
-        labels = tk.Frame(row, bg=theme.BG)
-        labels.pack(side="left", fill="x", expand=True, padx=(0, 24))
-        tk.Label(
-            labels, text=field.label, bg=theme.BG, fg=theme.FG,
-            font=(theme.FONT, 11), anchor="w",
-        ).pack(fill="x")
-        if field.hint:
-            tk.Label(
-                labels, text=field.hint, bg=theme.BG, fg=theme.MUTED, font=(theme.FONT, 9),
-                anchor="w", justify="left", wraplength=560,
-            ).pack(fill="x", pady=(3, 0))
-
-        controls = tk.Frame(row, bg=theme.BG)
-        controls.pack(side="right")
-        if field.kind == "bool":
-            variable: tk.Variable = tk.BooleanVar(self.window, value=bool(value))
-            Switch(controls, variable).pack()
-        elif field.kind == "choice":
-            variable = tk.StringVar(self.window, value=str(value))
-            menu = tk.OptionMenu(controls, variable, *field.choices)
-            menu.config(
-                bg=theme.PANEL, fg=theme.FG, activebackground=theme.PANEL_2, activeforeground=theme.FG,
-                highlightthickness=1, highlightbackground=theme.BORDER, bd=0, relief="flat",
-                font=(theme.FONT, 10), width=18, anchor="w", cursor="hand2", padx=8, pady=6,
-            )
-            menu["menu"].config(
-                bg=theme.PANEL, fg=theme.FG, activebackground=theme.BRAND, activeforeground="#ffffff",
-                bd=0, font=(theme.FONT, 10),
-            )
-            menu.pack()
-        else:
-            text = ", ".join(value) if field.kind == "list" else str(value)
-            variable = tk.StringVar(self.window, value=text)
-            entry = tk.Entry(
-                controls, textvariable=variable, bg=theme.PANEL, fg=theme.FG, insertbackground=theme.FG,
-                relief="flat", bd=0, font=(theme.FONT, 10), width=25,
-                highlightthickness=1, highlightbackground=theme.BORDER, highlightcolor=theme.BRAND,
-                show="•" if field.kind == "secret" else "",
-            )
-            entry.pack(side="left", ipady=7)
-            self.entries[field.key] = entry
-            if field.kind == "file":
-                FlatButton(controls, "browse", lambda: self._browse(variable), primary=False).pack(
-                    side="left", padx=(8, 0), ipady=5,
-                )
-        self.vars[field.key] = variable
-
-    def show_page(self, key: str) -> None:
-        if key not in self.pages:
-            return
-        if self.current_page in self.pages:
-            self.pages[self.current_page].deactivate()
-        self.current_page = key
-        for name, page in self.pages.items():
-            page.pack_forget()
-            self.nav[name].set_active(name == key)
-        self.pages[key].pack(fill="both", expand=True)
-        self.pages[key].activate()
-        if key == "logs":
-            self._refresh_logs()
-
-    def save(self) -> None:
-        cfg, problems = validate_values(self._collect())
-        if problems:
-            self.error.config(text="\n".join(problems[:3]), fg=theme.WARN)
-            return
-        self._close()
-        self._on_save(cfg)
-
-    def cancel(self) -> None:
-        self._close()
+        self._lock = threading.Lock()
+        self._token = secrets.token_urlsafe(24)
+        self._server = _SettingsServer(self)
+        self.url = self._server.url
 
     def lift(self) -> None:
-        self.window.deiconify()
-        self.window.lift()
-        self.window.focus_force()
+        if self.is_open:
+            _open_app_window(self.url)
 
-    def _close(self) -> None:
+    def cancel(self) -> None:
         if self.is_open:
             self.is_open = False
-            if self.current_page in self.pages:
-                self.pages[self.current_page].deactivate()
-            self.window.destroy()
+            self._server.stop()
 
-    def _collect(self) -> dict:
-        raw: dict[str, object] = {}
-        for field in FIELDS:
-            value = self.vars[field.key].get()
-            if field.kind == "bool":
-                raw[field.key] = bool(value)
-            elif field.kind == "int":
-                text = value.strip()
-                raw[field.key] = int(text) if text.lstrip("-").isdigit() else text
-            elif field.kind == "list":
-                raw[field.key] = [part.strip() for part in value.split(",") if part.strip()]
-            else:
-                raw[field.key] = value.strip()
-        return raw
+    def save(self, raw: dict) -> tuple[Config | None, list[str]]:
+        cleaned = {key: value.strip() if isinstance(value, str) else value for key, value in raw.items()}
+        cfg, problems = validate_values(cleaned)
+        if problems:
+            return None, problems
+        with self._lock:
+            self.cfg = cfg
+            self._release = None
+        self._on_save(cfg)
+        return cfg, []
 
-    def _browse(self, variable: tk.Variable) -> None:
-        path = filedialog.askopenfilename(
-            parent=self.window, title="Alert sound", filetypes=[("Wave sound", "*.wav"), ("All files", "*.*")],
-        )
-        if path:
-            variable.set(path)
+    def state(self) -> dict:
+        with self._lock:
+            config = asdict(self.cfg)
+        return {
+            "config": config,
+            "version": __version__,
+            "fields": [
+                {
+                    "key": field.key, "label": field.label, "kind": field.kind,
+                    "hint": field.hint, "choices": field.choices, "page": FIELD_PAGES[field.key],
+                }
+                for field in FIELDS
+            ],
+            "log": self._read_log(),
+            "logPath": str(self.log_path) if self.log_path is not None else "",
+            "canPair": self._on_pair is not None,
+            "canInstall": self._can_install_update(),
+        }
 
-    def _refresh_logs(self) -> None:
-        if self.log_path is None:
-            text = "The log viewer is available in the desktop app."
-        else:
-            try:
-                text = self.log_path.read_text(encoding="utf-8", errors="replace")[-128_000:]
-            except OSError as error:
-                text = f"Log unavailable: {error}"
-        self.log_text.config(state="normal")
-        self.log_text.delete("1.0", "end")
-        self.log_text.insert("1.0", text)
-        self.log_text.see("end")
-        self.log_text.config(state="disabled")
+    def check_update(self) -> dict:
+        if self._on_check_update is None:
+            raise RuntimeError("update checks are unavailable")
+        with self._lock:
+            self._release = self._on_check_update()
+            release = self._release
+        return {
+            "status": "available" if release is not None else "current",
+            "current": __version__,
+            "release": asdict(release) if release is not None else None,
+            "canInstall": self._can_install_update(),
+        }
 
-    def _copy_log(self) -> None:
-        self.window.clipboard_clear()
-        self.window.clipboard_append(self.log_text.get("1.0", "end-1c"))
-        self.error.config(text="Log copied to the clipboard.", fg=theme.MUTED)
+    def install_update(self) -> dict:
+        with self._lock:
+            release = self._release
+        if release is None:
+            raise RuntimeError("check for an update first")
+        if self._can_install_update() and self._on_install_update is not None:
+            self._on_install_update(release)
+            return {"status": "installing"}
+        webbrowser.open(release.url)
+        return {"status": "opened"}
 
-    def _open_log(self) -> None:
-        if self.log_path is None:
-            return
+    def pair(self) -> bool:
+        if self._on_pair is None:
+            return False
+        self._on_pair()
+        return True
+
+    def open_log(self) -> bool:
+        if self.log_path is None or not self.log_path.is_file():
+            return False
         if os.name == "nt":
             os.startfile(self.log_path)
         else:
             webbrowser.open(self.log_path.resolve().as_uri())
+        return True
+
+    def _read_log(self) -> str:
+        if self.log_path is None:
+            return "Log is available in the desktop app."
+        try:
+            return self.log_path.read_text(encoding="utf-8", errors="replace")[-128_000:]
+        except OSError as error:
+            return f"Log unavailable: {error}"
+
+
+class _SettingsServer:
+    def __init__(self, settings: SettingsWindow) -> None:
+        self.settings = settings
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        self.httpd.daemon_threads = True
+        self.httpd.settings = settings
+        self.port = self.httpd.server_address[1]
+        self.url = f"http://127.0.0.1:{self.port}/{settings._token}/"
+        self.thread = threading.Thread(target=self.httpd.serve_forever, name="settings-web", daemon=True)
+        self.thread.start()
+
+    def stop(self) -> None:
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        if self.thread is not threading.current_thread():
+            self.thread.join(5)
+
+
+class _Handler(BaseHTTPRequestHandler):
+    server: ThreadingHTTPServer
+
+    def do_GET(self) -> None:
+        if not self._local_host():
+            return
+        route = self._route()
+        if route is None:
+            self._json({"error": "not found"}, 404)
+            return
+        settings = self.server.settings
+        files = {
+            "/": ("settings.html", "text/html; charset=utf-8"),
+            "/settings.css": ("settings.css", "text/css; charset=utf-8"),
+            "/settings.js": ("settings.js", "text/javascript; charset=utf-8"),
+        }
+        if route in files:
+            name, content_type = files[route]
+            try:
+                body = (settings.web_dir / name).read_bytes()
+            except OSError:
+                self._json({"error": "not found"}, 404)
+                return
+            self._send(body, 200, content_type)
+            return
+        if route == "/api/state":
+            self._json(settings.state())
+            return
+        self._json({"error": "not found"}, 404)
+
+    def do_POST(self) -> None:
+        if not self._local_host():
+            return
+        route = self._route()
+        if route is None:
+            self._json({"error": "not found"}, 404)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > 128_000:
+                raise ValueError("invalid body size")
+            raw = json.loads(self.rfile.read(length))
+            if not isinstance(raw, dict):
+                raise ValueError("expected an object")
+        except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
+            self._json({"error": "invalid request"}, 400)
+            return
+        settings = self.server.settings
+        if route == "/api/save":
+            _cfg, problems = settings.save(raw)
+            if problems:
+                self._json({"error": "\n".join(problems[:3])}, 422)
+            else:
+                self._json({"ok": True, "config": asdict(settings.cfg)})
+            return
+        if route == "/api/pair":
+            self._json({"ok": settings.pair()}, 200 if settings._on_pair is not None else 409)
+            return
+        if route == "/api/update/check":
+            try:
+                self._json(settings.check_update())
+            except Exception as error:
+                self._json({"error": str(error) or type(error).__name__}, 502)
+            return
+        if route == "/api/update/install":
+            try:
+                self._json(settings.install_update())
+            except Exception as error:
+                self._json({"error": str(error) or type(error).__name__}, 409)
+            return
+        if route == "/api/log/open":
+            opened = settings.open_log()
+            self._json({"ok": opened}, 200 if opened else 404)
+            return
+        self._json({"error": "not found"}, 404)
+
+    def _route(self) -> str | None:
+        path = urlsplit(self.path).path
+        prefix = f"/{self.server.settings._token}"
+        if path == prefix:
+            return "/"
+        if not path.startswith(prefix + "/"):
+            return None
+        route = path[len(prefix):]
+        if ".." in route or "\\" in route:
+            return None
+        return route
+
+    def _local_host(self) -> bool:
+        expected = {f"127.0.0.1:{self.server.settings._server.port}", f"localhost:{self.server.settings._server.port}"}
+        if self.headers.get("Host") not in expected:
+            self._json({"error": "forbidden"}, 403)
+            return False
+        return True
+
+    def _json(self, value: object, status: int = 200) -> None:
+        self._send(json.dumps(value).encode("utf-8"), status, "application/json; charset=utf-8")
+
+    def _send(self, body: bytes, status: int, content_type: str) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args) -> None:
+        pass

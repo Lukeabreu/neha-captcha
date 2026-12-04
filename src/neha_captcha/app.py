@@ -116,6 +116,8 @@ class ActionPump:
         on_pause_changed=lambda: None,
         on_update=lambda release: None,
         on_settings=lambda: None,
+        on_settings_save=lambda cfg: None,
+        on_pair=lambda: None,
         on_macro=lambda reply: None,
         on_update_start=lambda release: None,
         on_update_ready=lambda path: None,
@@ -128,6 +130,8 @@ class ActionPump:
         self._on_pause_changed = on_pause_changed
         self._on_update = on_update
         self._on_settings = on_settings
+        self._on_settings_save = on_settings_save
+        self._on_pair = on_pair
         self._on_macro = on_macro
         self._on_update_start = on_update_start
         self._on_update_ready = on_update_ready
@@ -160,6 +164,10 @@ class ActionPump:
                     self._on_update(payload)
                 elif kind == "settings":
                     self._on_settings()
+                elif kind == "settings_save":
+                    self._on_settings_save(payload)
+                elif kind == "pair":
+                    self._on_pair()
                 elif kind == "macro_toggle":
                     self._on_macro(payload)
                 elif kind == "update_start":
@@ -311,7 +319,7 @@ def _selfcheck_windows_parts(base: Path, resources: Path, cfg: Config, log: logg
         app.root.update()
         app.panel.hide()
         app.apply(cfg)
-        app.open_settings()
+        app.open_settings(show=False)
         app.root.update()
         app.settings.cancel()
     finally:
@@ -455,6 +463,8 @@ class App:
             on_pause_changed=self.icon.update_menu,
             on_update=self._update_found,
             on_settings=self.open_settings,
+            on_settings_save=self._settings_saved,
+            on_pair=self.open_pairing,
             on_macro=self._toggle_macro,
             on_update_start=self._start_update,
             on_update_ready=self._install_update,
@@ -511,22 +521,26 @@ class App:
                 self.log.warning("sound_file %s not found, using the built-in sound", custom_sound)
 
         previous_inputs = self._inputs
-        inputs = Input(cfg.key_delay_ms)
-        try:
-            viiper = ViiperClient(self.resources / "viiper.exe", self.base, self.log)
-            viiper.start()
-            inputs = ViiperInput(viiper, inputs, cfg.key_delay_ms)
-            self.log.info("input backend: VIIPER virtual USB HID")
-        except (OSError, ValueError, KeyError) as error:
-            self.log.warning("VIIPER unavailable: %s; using SendInput", error)
-        self._inputs = inputs
-        if previous_inputs is not None:
-            close = getattr(previous_inputs, "close", None)
-            if close is not None:
-                try:
-                    close()
-                except OSError:
-                    self.log.exception("could not close the previous input backend")
+        if getattr(previous_inputs, "backend", None) == "viiper":
+            inputs = previous_inputs
+            inputs.set_key_delay(cfg.key_delay_ms)
+        else:
+            inputs = Input(cfg.key_delay_ms)
+            try:
+                viiper = ViiperClient(self.resources / "viiper.exe", self.base, self.log)
+                viiper.start()
+                inputs = ViiperInput(viiper, inputs, cfg.key_delay_ms)
+                self.log.info("input backend: VIIPER virtual USB HID")
+            except (OSError, ValueError, KeyError) as error:
+                self.log.warning("VIIPER unavailable: %s; using SendInput", error)
+            self._inputs = inputs
+            if previous_inputs is not None:
+                close = getattr(previous_inputs, "close", None)
+                if close is not None:
+                    try:
+                        close()
+                    except OSError:
+                        self.log.exception("could not close the previous input backend")
         self.panel = Panel(
             self.root,
             on_dismiss=lambda: self.controller.dismiss(),
@@ -611,17 +625,23 @@ class App:
         )
         self.log.info("macro %s key sent", "pause" if self._macro_paused else "resume")
 
-    def open_settings(self) -> None:
+    def open_settings(self, show: bool = True) -> None:
         from .settings import SettingsWindow
 
         if self.settings is not None and self.settings.is_open:
-            self.settings.lift()
+            if show:
+                self.settings.lift()
             return
         self.settings = SettingsWindow(
-            self.root, self.cfg, self._settings_saved, on_window=self._win.dark_title_bar,
-            on_pair=self.open_pairing, log_path=self.base / LOG_NAME,
+            self.cfg, lambda cfg: self.actions.put(("settings_save", cfg)),
+            on_pair=lambda: self.actions.put(("pair", None)),
+            log_path=self.base / LOG_NAME, web_dir=self.resources / "web",
+            on_check_update=self._manual_update_check,
+            on_install_update=lambda release: self.actions.put(("update_start", release)),
+            can_install_update=self._can_install_update,
         )
-        self.settings.lift()
+        if show:
+            self.settings.lift()
 
     def run(self) -> None:
         self._running = True
@@ -656,6 +676,8 @@ class App:
         if self._hotkey is not None:
             self._hotkey.stop()
             self._hotkey = None
+        if self.settings is not None:
+            self.settings.cancel()
         self.web.stop()
         self.mobile.stop()
         self.push.close()
@@ -681,11 +703,20 @@ class App:
             self.log.exception("settings could not be written to %s; they apply until the app closes", self.config_path)
         self.apply(cfg)
 
-    def _check_update(self) -> Release | None:
+    def _find_update(self) -> Release | None:
         cfg = self.cfg
-        if cfg is None or not cfg.update_check:
+        if cfg is None:
             return None
         return check_for_update(__version__, cfg.update_repo, _update_token(cfg))
+
+    def _check_update(self) -> Release | None:
+        return self._find_update() if self.cfg is not None and self.cfg.update_check else None
+
+    def _manual_update_check(self) -> Release | None:
+        release = self._find_update()
+        if release is not None:
+            self.actions.put(("update", release))
+        return release
 
     def _update_found(self, release: Release) -> None:
         self.log.info("version %s is available: %s", release.version, release.url)

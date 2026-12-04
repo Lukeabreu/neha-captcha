@@ -239,6 +239,15 @@ def test_the_registered_custom_usbip_install_location_is_used(tmp_path, monkeypa
     assert client._find_usbip() == str(executable)
 
 
+def test_key_delay_changes_without_recreating_the_virtual_devices():
+    fallback = FakeFallback()
+    changed = []
+    fallback.set_key_delay = changed.append
+    inputs = ViiperInput(FakeClient(), fallback, 30)
+    inputs.set_key_delay(250)
+    assert inputs._delay == 0.25 and changed == [250]
+
+
 def test_a_failed_combo_still_releases_the_virtual_keyboard():
     class FailOnce(FakeClient):
         def send_keyboard(self, modifiers, keys):

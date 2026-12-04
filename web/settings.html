@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings | Neha Captcha</title>
+<link rel="stylesheet" href="settings.css">
+</head>
+<body>
+<svg class="svg-defs" aria-hidden="true">
+  <symbol id="i-general" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h5v-6h4v6h5V10"/></symbol>
+  <symbol id="i-detection" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M10 18h4"/></symbol>
+  <symbol id="i-input" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8 16h8"/></symbol>
+  <symbol id="i-updates" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 21v-5h5"/><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5"/></symbol>
+  <symbol id="i-logs" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></symbol>
+  <symbol id="i-about" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+</svg>
+<a class="skip-link" href="#content">Skip to content</a>
+<header class="topbar">
+  <div class="title">NEHA CAPTCHA</div>
+  <div class="app-status"><span class="dot"></span>Watching for captcha</div>
+  <div class="version-pill">DESKTOP <span>·</span> <span id="version">v…</span></div>
+</header>
+<div class="banners">
+  <div id="notice" class="alert" role="status" aria-live="polite">Changes apply as soon as you save.</div>
+</div>
+<div class="settings-view">
+  <aside class="set-side">
+    <nav class="set-nav" aria-label="Settings">
+      <button class="set-tab active" data-page="general" aria-current="page"><svg><use href="#i-general"/></svg>General</button>
+      <button class="set-tab" data-page="detection"><svg><use href="#i-detection"/></svg>Detection</button>
+      <button class="set-tab" data-page="phone"><svg><use href="#i-phone"/></svg>Phone</button>
+      <button class="set-tab" data-page="input"><svg><use href="#i-input"/></svg>Input</button>
+      <button class="set-tab" data-page="updates"><svg><use href="#i-updates"/></svg>Updates</button>
+      <button class="set-tab" data-page="logs"><svg><use href="#i-logs"/></svg>Logs</button>
+      <button class="set-tab" data-page="about"><svg><use href="#i-about"/></svg>About</button>
+    </nav>
+  </aside>
+  <main class="set-main" id="content" tabindex="-1">
+    <form id="settings-form" method="post">
+      <section class="set-pane" data-pane="general" aria-labelledby="title-general">
+        <h1 id="title-general" tabindex="-1">General Settings</h1>
+        <p class="intro">Desktop alerts and remote captcha handling.</p>
+        <div class="fields" data-fields="general"></div>
+      </section>
+      <section class="set-pane" data-pane="detection" aria-labelledby="title-detection" hidden>
+        <h1 id="title-detection" tabindex="-1">Detection</h1>
+        <p class="intro">Choose what to watch and how often the captcha is searched.</p>
+        <div class="fields" data-fields="detection"></div>
+      </section>
+      <section class="set-pane" data-pane="phone" aria-labelledby="title-phone" hidden>
+        <h1 id="title-phone" tabindex="-1">Phone</h1>
+        <p class="intro">Pair a phone and choose what it can see and control.</p>
+        <div class="fields" data-fields="phone"></div>
+        <div class="set-row" id="pair-row" hidden>
+          <div><span class="set-label">Pair phone</span><span class="set-sub">Shows a QR code, valid for five minutes; pairing needs no save</span></div>
+          <button class="btn btn-pill btn-outline" id="pair" type="button">Pair phone</button>
+        </div>
+      </section>
+      <section class="set-pane" data-pane="input" aria-labelledby="title-input" hidden>
+        <h1 id="title-input" tabindex="-1">Input &amp; relay</h1>
+        <p class="intro">Optional browser and phone input, global hotkey and external macro control.</p>
+        <div class="fields" data-fields="input"></div>
+      </section>
+      <section class="set-pane" data-pane="updates" aria-labelledby="title-updates" hidden>
+        <h1 id="title-updates" tabindex="-1">Updates</h1>
+        <div class="set-row current-version">
+          <div><span class="set-label">Current software version</span><span class="set-sub" id="update-version"></span></div>
+          <button class="btn btn-pill btn-primary" id="update-check" type="button">Check for update</button>
+        </div>
+        <div class="set-row">
+          <div><span class="set-label">Status</span><span class="set-sub" id="update-status">Not checked from this window yet.</span></div>
+          <button class="btn btn-pill btn-primary" id="update-action" type="button" hidden>Install update</button>
+        </div>
+        <p class="intro" id="update-note">Installed copies download and run the new setup when you choose an update. Portable copies open the release page.</p>
+        <div class="fields" data-fields="updates"></div>
+        <div class="set-group">
+          <div class="set-row">
+            <div><span class="set-label">Release notes</span><span class="set-sub">See changes and download previous releases.</span></div>
+            <a class="btn btn-pill btn-outline" id="releases-link" href="https://github.com/Lukeabreu/neha-captcha/releases" target="_blank" rel="noopener">View releases</a>
+          </div>
+        </div>
+      </section>
+      <section class="set-pane" data-pane="logs" aria-labelledby="title-logs" hidden>
+        <h1 id="title-logs" tabindex="-1">Logs</h1>
+        <div class="fields" data-fields="logs"></div>
+        <pre id="log-view" class="log-view" tabindex="0" aria-label="Desktop log"></pre>
+        <div class="row">
+          <button class="btn btn-pill btn-outline" id="log-copy" type="button">Copy</button>
+          <button class="btn btn-pill btn-outline" id="log-open" type="button">Open log file</button>
+          <span class="set-sub" id="log-path"></span>
+        </div>
+      </section>
+      <section class="set-pane" data-pane="about" aria-labelledby="title-about" hidden>
+        <h1 id="title-about" tabindex="-1">About</h1>
+        <div class="set-row"><div><span class="set-label">Neha Captcha</span><span class="set-sub">Notices the captcha, alerts you and shows a live picture on desktop and phone</span></div></div>
+        <div class="set-row"><div><span class="set-label">Version</span><span class="set-sub" id="about-version"></span></div></div>
+        <div class="set-row"><div><span class="set-label">Source and releases</span><span class="set-sub">github.com/Lukeabreu/neha-captcha</span></div><a class="btn btn-pill btn-outline" href="https://github.com/Lukeabreu/neha-captcha" target="_blank" rel="noopener">Open</a></div>
+      </section>
+    </form>
+  </main>
+</div>
+<footer class="footer">
+  <span class="footer-note">Nothing is changed until you save.</span>
+  <button class="btn btn-pill btn-outline" id="cancel" type="button">Cancel</button>
+  <button class="btn btn-pill btn-primary" id="save" type="submit" form="settings-form">Save changes</button>
+</footer>
+<script src="settings.js"></script>
+</body>
+</html>
