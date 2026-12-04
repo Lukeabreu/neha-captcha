@@ -253,3 +253,43 @@ def test_update_failures_are_reported_without_affecting_settings(settings):
     with pytest.raises(urllib.error.HTTPError) as missing:
         post(window, "api/update/install", {})
     assert missing.value.code == 409 and saved == []
+
+
+def test_settings_window_uses_the_embedded_wails_shell_and_closes_with_the_app(monkeypatch, tmp_path):
+    import sys
+
+    processes = []
+
+    class Process:
+        def __init__(self, command):
+            self.command = command
+            self.returncode = None
+            self.terminated = False
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self):
+            self.terminated = True
+            self.returncode = 0
+
+        def wait(self, timeout):
+            return self.returncode
+
+    def popen(command, stdout, stderr):
+        processes.append(Process(command))
+        return processes[-1]
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr("neha_captcha.settings.resource_dir", lambda: tmp_path / "bundle")
+    monkeypatch.setattr("neha_captcha.settings.subprocess.Popen", popen)
+    window, _ = make_settings(log_path=tmp_path / "neha-captcha.log")
+    try:
+        window.lift()
+        window.lift()
+        assert len(processes) == 1
+        shell = tmp_path / "bundle" / "neha-settings.exe"
+        assert processes[0].command == [str(shell), "--url", window.url]
+    finally:
+        window.cancel()
+    assert processes[0].terminated and window._process is None

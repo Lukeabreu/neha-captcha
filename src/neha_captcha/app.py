@@ -319,8 +319,12 @@ def _selfcheck_windows_parts(base: Path, resources: Path, cfg: Config, log: logg
         app.root.update()
         app.panel.hide()
         app.apply(cfg)
-        app.open_settings(show=False)
+        app.open_settings()
         app.root.update()
+        time.sleep(2)
+        process = app.settings._process
+        if process is None or process.poll() is not None:
+            raise RuntimeError("the native Wails v3 settings window could not start")
         app.settings.cancel()
     finally:
         app.close()

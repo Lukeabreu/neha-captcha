@@ -320,9 +320,10 @@ button), `enter`, or `none`.
   <img src="docs/settings.png" alt="The settings window" width="1000">
 </p>
 
-Tray icon › **Settings** (or a double-click on the icon) opens the settings in a standalone Edge
-app window (or the default browser if Edge is unavailable). The interface is HTML/CSS served only on
-localhost with a fresh private address. The sidebar organises General, Detection, Phone, Input,
+Tray icon › **Settings** (or a double-click on the icon) opens a native Go + Wails v3 window from
+a helper embedded in the same `neha-captcha.exe`, without opening a browser. Both installed and portable
+builds remain a single file. The interface is HTML/CSS served only on localhost with a fresh private address.
+The sidebar organises General, Detection, Phone, Input,
 Updates, Logs and About; Logs can also copy or open the real desktop log. **Save changes** checks the
 values, writes `config.toml` and applies them at once:
 the panel, watcher and hotkey are rebuilt without restarting the app. An unacceptable value is named
@@ -502,6 +503,7 @@ The app writes these files next to the exe:
 | `config.toml` | Settings |
 | `neha-captcha.log` | Detection and relay events, rotated at 1 MB (the typed answer is never logged) |
 | `neha-captcha-crash.log` | Written only if the app dies inside native code; empty otherwise |
+| `settings-window-error.log` | Output from the native Wails settings window if it cannot start |
 | `paired_devices.json` | Stable PC ID, SHA-256 hashes of auth tokens, and each phone's alert topic; owner-only file, never logged |
 | `profiles/` | Your own profiles (optional) |
 | `debug/` | Last frame per profile and pictures of the screen from the last five times a dialog was lost, only with `debug = true` |
@@ -524,7 +526,7 @@ src/neha_captcha/
   push.py         asynchronous metadata-only ntfy alerts
   pairing.py      the QR pairing window
   panel.py        the visual Tk panel and Go to window button
-  settings.py     localhost settings API and standalone browser window
+  settings.py     localhost settings API and Wails shell launcher
   theme.py        colours and type
   update.py       release check and installer download
   keys.py         scan codes, hotkey parsing
@@ -533,6 +535,7 @@ src/neha_captcha/
 profiles/daeva/   the built-in profile
 web/index.html    browser client for the interactive view
 web/settings.*    HTML/CSS/JS for the desktop settings window
+wails-settings/   Go + Wails v3 settings shell embedded in the main exe
 installer/        Inno Setup script and installed-copy marker
 tests/            pytest; tests/test_win32.py runs only on Windows
 ```

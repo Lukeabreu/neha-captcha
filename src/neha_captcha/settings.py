@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 from . import __version__
 from .config import CHOICES, Config, validate_values
+from .paths import resource_dir
 from .update import Release
 
 
@@ -71,18 +72,10 @@ FIELD_PAGES = {
 }
 
 
-def _open_app_window(url: str) -> None:
-    if sys.platform == "win32":
-        candidates = []
-        for variable in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
-            base = os.environ.get(variable)
-            if base:
-                candidates.append(Path(base) / "Microsoft" / "Edge" / "Application" / "msedge.exe")
-        for executable in candidates:
-            if executable.is_file():
-                subprocess.Popen([str(executable), f"--app={url}", "--new-window"])
-                return
-    webbrowser.open(url)
+def _settings_shell() -> Path:
+    if getattr(sys, "frozen", False):
+        return resource_dir() / "neha-settings.exe"
+    return Path(__file__).resolve().parents[2] / "dist" / "neha-settings.exe"
 
 
 class SettingsWindow:
@@ -109,17 +102,34 @@ class SettingsWindow:
         self.is_open = True
         self._lock = threading.Lock()
         self._token = secrets.token_urlsafe(24)
+        self._process: subprocess.Popen | None = None
         self._server = _SettingsServer(self)
         self.url = self._server.url
 
     def lift(self) -> None:
-        if self.is_open:
-            _open_app_window(self.url)
+        if not self.is_open:
+            return
+        if self._process is not None and self._process.poll() is None:
+            return
+        shell = _settings_shell()
+        directory = self.log_path.parent if self.log_path is not None else shell.parent
+        with (directory / "settings-window-error.log").open("a", encoding="utf-8") as output:
+            self._process = subprocess.Popen(
+                [str(shell), "--url", self.url], stdout=output, stderr=subprocess.STDOUT,
+            )
 
     def cancel(self) -> None:
-        if self.is_open:
-            self.is_open = False
-            self._server.stop()
+        if not self.is_open:
+            return
+        self.is_open = False
+        self._server.stop()
+        if self._process is not None and self._process.poll() is None:
+            self._process.terminate()
+            try:
+                self._process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self._process.kill()
+        self._process = None
 
     def save(self, raw: dict) -> tuple[Config | None, list[str]]:
         cleaned = {key: value.strip() if isinstance(value, str) else value for key, value in raw.items()}
